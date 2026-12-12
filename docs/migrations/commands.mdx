@@ -3,7 +3,7 @@ title: Commands
 description: Every migrate command, in one place.
 ---
 
-Run each with `go run ./cmd/migrate <command>`.
+Run each with `go run ./cmd/migrate <command>`. They work on every database; the output below is PostgreSQL's. `diff` (without `--dry-run`), `check` and `status` first print `Migrations:` and the folder they read, which the samples on these pages leave out.
 
 ## No database needed
 
@@ -19,7 +19,7 @@ Run each with `go run ./cmd/migrate <command>`.
 | `squash [name]` | Replace all migrations with one baseline, `--keep` to join them |
 | `schema-dump` | Print the whole schema as SQL, `--snapshot` to use the snapshot |
 | `inspect [table]` | List the tables and columns the models describe |
-| `script` | Print all migrations as one idempotent file, `--plain` for other tools |
+| `script` | Print all migrations as one idempotent file, `--plain` for other tools, `--from <version>` to leave out the versions before it as applied. It stops before a Go migration, which only `up` can run. The guarded form is for PostgreSQL and SQL Server |
 
 ## With a database
 
@@ -38,6 +38,14 @@ Run each with `go run ./cmd/migrate <command>`.
 | `reset` | Delete everything and apply all migrations, `--seed` to seed too |
 
 These take `--dsn`, and otherwise read `DATABASE_URL`, then `Config.DSN`. `up`, `status` and `baseline` refuse a missing versions folder, rather than apply nothing from the wrong directory.
+
+`up` (without `--dry-run`), `status`, `baseline`, `repair` and `seed` first print which database they reached and which setting gave the DSN, never the DSN itself, so a CLI that points at another server than the application shows at once:
+
+```text
+Database: "app" at "127.0.0.1:5432" (from DATABASE_URL)
+```
+
+The source is `--dsn`, `DATABASE_URL` or `Config.DSN`. Where the driver can't tell the address, as with a SQLite file, the line has the name and the source only.
 
 `status --check` fails with `migrate.ErrPending` while a migration waits, joined with the error `up` would refuse with, such as `migrate.ErrChecksum` for a changed file:
 
@@ -141,4 +149,4 @@ go run ./cmd/migrate repair
 Accepted the current contents of 0015_orders.
 ```
 
-It also clears a failed no-transaction run and forgets a migration whose file is gone. It refuses a file whose version ran as a different migration, as after a renumbering. [Troubleshooting](/migrations/troubleshooting) says when to use each.
+It also clears a failed no-transaction run, so `up` replays that file from its first statement, and forgets a migration whose file is gone. If you finished a failed file by hand, use `baseline <version>` instead. It refuses a file whose version ran as a different migration, as after a renumbering. [Troubleshooting](/migrations/troubleshooting) says when to use each.

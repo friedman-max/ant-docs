@@ -56,23 +56,23 @@ var files embed.FS
 ```
 */}
 
-Several instances can start at once. A PostgreSQL advisory lock lets one apply the migrations while the others wait, then find nothing left to do.
+Several instances can start at once. A lock lets one apply the migrations while the others wait, then find nothing left to do. PostgreSQL uses an advisory lock, MySQL and MariaDB `GET_LOCK`, and SQL Server `sp_getapplock`. SQLite has no lock that outlives a statement, so ant keeps a row in `ant_migration_lock` with a lease of 60 seconds, renewed every 10, which a crashed migrator lets lapse.
 
 :::warning[Connection poolers]
 
-Session locks don't survive a pooler in transaction mode, such as PgBouncer. Run migrations on a direct connection, or set `Config.NoLock` and make sure only one runs.
+Session locks don't survive a pooler in transaction mode, such as PgBouncer, and the lock of MySQL and SQL Server lasts as long as the connection that took it. Run migrations on a direct connection, or set `Config.NoLock` and make sure only one runs.
 
 :::
 
 ## Hand the SQL to someone else
 
-When a DBA applies changes, or ant can't reach the database, `script` writes a single SQL file. Each block checks the history table first, so the file is safe to run more than once, and `up` agrees with the result afterwards.
+When a DBA applies changes, or ant can't reach the database, `script` writes a single SQL file. The guarded form below is PostgreSQL's and SQL Server's; on MySQL, MariaDB and SQLite, which have no `IF` outside a routine, `script` refuses and says to run `up`. `script --plain` still works. Each block checks the history table first, so the file is safe to run more than once, and `up` agrees with the result afterwards.
 
 ```bash
 go run ./cmd/migrate script > deploy.sql
 ```
 
-```sql
+```sql title="PostgreSQL"
 -- Written by ant. Safe to run more than once: each block checks the history table first.
 
 CREATE TABLE IF NOT EXISTS "ant_migrations" (
@@ -94,7 +94,7 @@ BEGIN
     EXECUTE $ant_sql$
 ```
 
-A migration that runs without a transaction can't be wrapped in a guard, so `script` refuses a history that has one:
+On SQL Server each migration runs in a transaction inside `TRY ... CATCH`, so a failure leaves nothing and records nothing, as the PostgreSQL block does. A migration that runs without a transaction can't be wrapped in a guard, so `script` refuses a history that has one:
 
 ```text
 Error: ant: bad migration: 0010_waiting cannot run in a transaction, so it cannot be guarded. Use script --plain, or up

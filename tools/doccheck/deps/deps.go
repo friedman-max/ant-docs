@@ -5,6 +5,7 @@ package deps
 import (
 	_ "embed"
 	_ "net/http"
+	_ "testing"
 
 	_ "github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -24,6 +25,7 @@ import (
 	_ "github.com/skudra-go/ant/metrics"
 	_ "github.com/skudra-go/ant/migrate"
 	_ "github.com/skudra-go/ant/schema"
+	_ "github.com/skudra-go/ant/schema/schematest"
 	_ "github.com/skudra-go/ant/secure"
 	_ "github.com/skudra-go/ant/validate"
 

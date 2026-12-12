@@ -146,7 +146,7 @@ func TestRecycle(t *testing.T) {
 [{"id": 1, "name": "Ada", "created_at": "2026-01-01T00:00:00Z"}]
 ```
 
-Rows go in as written, with no hooks, Go defaults or timestamps, so parents come first. Names are quoted for the context's database. Values are passed as the file has them, and MySQL and MariaDB don't read `2026-01-01T00:00:00Z`, so fixtures for them write `2026-01-01 00:00:00`.
+Rows go in as written, with no hooks, Go defaults or timestamps, so parents come first. A row of `{}` takes the table's defaults on every database. A file may give generated keys: the next row a test inserts takes a key past them, because `Load` moves the PostgreSQL sequence on, and on SQL Server writes with `IDENTITY_INSERT` on. A sequence doesn't go back when `Isolate` rolls back. Names are quoted for the context's database. Values are passed as the file has them, and MySQL and MariaDB don't read `2026-01-01T00:00:00Z`, so fixtures for them write `2026-01-01 00:00:00`.
 
 ```go
 //go:embed testdata
@@ -168,7 +168,7 @@ func TestWithFixtures(t *testing.T) {
 
 :::warning[SQLite is not a stand-in]
 
-SQLite has no `FOR UPDATE`, no enum types, different date handling and looser typing, so a test can pass there and fail in production. Test on the database you deploy. Where that is SQLite, ant's dialect runs queries and writes, but migrations aren't available, so create the tables with your own SQL.
+SQLite has no `FOR UPDATE`, no enum types, different date handling and looser typing, so a test can pass there and fail in production. Test on the database you deploy. Where that is SQLite, run your migrations on it as on any other database.
 
 :::
 

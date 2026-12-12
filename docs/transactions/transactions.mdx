@@ -20,7 +20,7 @@ err := db.Tx(ctx, func(tx *AppDB) error {
 })
 ```
 
-The error is returned unchanged. A panic propagates after the rollback.
+The callback's error comes back as it is, so `err == ErrNotEnough` and `errors.Is` both hold. Only if the rollback itself fails is the rollback error joined to it. A panic propagates after the rollback.
 
 Use `tx` inside the function: anything you do on `db` runs outside the transaction, unless you give it a [bound `ctx`](#code-that-holds-db). Cancelling the context rolls the transaction back.
 

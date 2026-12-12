@@ -24,9 +24,9 @@ Writing a migration needs no database. Migrations are ordinary SQL, so other too
 - **You can start with just queries.** Structs that match your tables are all you need to read and write.
 - **You can leave.** The files are ordinary SQL in a common layout. The history table is yours to drop.
 
-:::note[PostgreSQL only, for now]
+:::note[Five databases]
 
-On MySQL, MariaDB, SQLite and SQL Server, ant reads and writes existing tables. The schema stays with your current tool.
+Migrations run on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. The examples here are PostgreSQL's. What differs on the others, such as MySQL files that run without a transaction and SQLite table rebuilds, is in [generated SQL](/migrations/generated-sql#other-databases), and the matrix is in [databases](/reference/databases).
 
 :::
 
@@ -52,7 +52,7 @@ func main() {
 }
 ```
 
-Every command is `go run ./cmd/migrate <command>`. The ones that need a database read `DATABASE_URL`, or take `--dsn`.
+Every command is `go run ./cmd/migrate <command>`. The ones that need a database read `DATABASE_URL`, or take `--dsn`. For another database, pass its dialect (`mysql.Dialect`, `mysql.MariaDB`, `sqlite.Dialect`, `sqlserver.Dialect`) and import its driver; use the dialect your application opens.
 
 ## Write the first migration
 
@@ -248,5 +248,6 @@ ALTER TABLE "users" ADD COLUMN "bio" text;
 - [Hand-written changes](/migrations/hand-written): views, functions, data, and seeds.
 - [Deploying](/migrations/deploying): embedding, and when to apply.
 - [Adopting a database](/migrations/adopting): start from a schema you already have.
+- [Replace a part, or add a database](/migrations/custom-dialect): change how one part of a dialect works.
 
 <Tests path="migrations" />

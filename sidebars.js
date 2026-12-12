@@ -96,6 +96,7 @@ const sidebars = {
       'migrations/teams',
       'migrations/adopting',
       'migrations/configuration',
+      'migrations/custom-dialect',
       'migrations/commands',
       'migrations/troubleshooting',
     ]),

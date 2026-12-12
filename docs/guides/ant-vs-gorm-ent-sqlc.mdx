@@ -16,7 +16,7 @@ All five are solid ways to talk to a SQL database from Go. They differ in when a
 | Columns in queries | Field pointers | Strings | Strings | Generated methods | Your SQL |
 | Code generation | None | None, or an optional CLI | None | `go generate` | `sqlc generate` |
 | Saving changes | Changed columns, found by tracking | `Save` writes every column | `Update` on a model writes every column unless you name them | Setters on an update builder | One statement per shape of update |
-| Migrations | SQL files from a diff of your structs, PostgreSQL only | `AutoMigrate`, or Atlas for versioned files | Its own runner for Go and SQL migrations | Automatic, or Atlas for versioned SQL files | None: it reads your migration tool's files |
+| Migrations | SQL files from a diff of your structs, on all five databases | `AutoMigrate`, or Atlas for versioned files | Its own runner for Go and SQL migrations | Automatic, or Atlas for versioned SQL files | None: it reads your migration tool's files |
 
 ## What the compiler catches
 
@@ -63,7 +63,7 @@ Queries the compiler checks without generated code, change tracking that writes 
 
 - **You can't use Go 1.27.** ant needs generic methods.
 - **You need a stable API today.** ant is pre-1.0, and a release can still break the API. Each release lists what it broke.
-- **You want migrations on MySQL, MariaDB, SQLite or SQL Server.** ant's migrations are PostgreSQL only. It reads and writes the other four, but their schema stays with your current tool.
+- **You need all of ant on another database than PostgreSQL.** PostgreSQL has every feature. The other four lack a few, such as `MERGE` on MySQL, MariaDB and SQLite, or `UpdateReturning` on MySQL and MariaDB, and [databases](/reference/databases) lists them.
 - **Your database isn't one of the five.** ant supports PostgreSQL, MySQL, MariaDB, SQLite and SQL Server.
 - **You want SQL to be the source of truth.** sqlc fits that better.
 - **You need the ecosystem.** GORM has years of plugins, answers and people who know it. ant is new.

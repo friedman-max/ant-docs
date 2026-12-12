@@ -9,7 +9,7 @@ import {StarBox} from '@site/src/components/StarOnGitHub';
 
 A small program that saves a user with two posts, loads them back and updates one column. You need Go 1.27 or later.
 
-SQLite needs nothing but Go. PostgreSQL needs Docker, and it's the one to build a real project on, because migrations only support PostgreSQL so far. The two versions differ only in how they connect and create tables.
+SQLite needs nothing but Go. PostgreSQL needs Docker, and it has every feature ant offers, where the others [lack a few](/reference/databases). The two versions differ only in how they connect.
 
 ## Set up
 
@@ -92,24 +92,6 @@ type AppDB struct {
 var Users = ant.Fields[User]()
 // spot-end
 
-// Migrations run on PostgreSQL only for now, so on SQLite the tables are plain SQL.
-const tables = `
-CREATE TABLE IF NOT EXISTS users (
-	id INTEGER PRIMARY KEY,
-	created_at TIMESTAMP NOT NULL,
-	updated_at TIMESTAMP NOT NULL,
-	name TEXT NOT NULL,
-	email TEXT NOT NULL UNIQUE,
-	age INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS posts (
-	id INTEGER PRIMARY KEY,
-	created_at TIMESTAMP NOT NULL,
-	updated_at TIMESTAMP NOT NULL,
-	user_id INTEGER NOT NULL REFERENCES users (id),
-	title TEXT NOT NULL
-)`
-
 func main() {
 	ctx := context.Background()
 
@@ -126,8 +108,9 @@ func main() {
 
 	defer db.Close()
 
+	// Creates the tables if they're missing. Real projects use migrations.
 	// spot-next-line
-	if _, err := ant.Raw[any](db, tables).Exec(ctx); err != nil {
+	if err := db.EnsureCreated(ctx); err != nil {
 		log.Fatal(err)
 	}
 
@@ -351,7 +334,20 @@ docker exec hello-db psql -U postgres -c 'SELECT id, name, age FROM users'
 <Tabs groupId="database" queryString>
 <TabItem value="sqlite" label="SQLite" default>
 
-**`ant.Raw`** ran the two `CREATE TABLE` statements in `main.go`.
+**`EnsureCreated`** created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
+
+```sql
+CREATE TABLE "users" (
+    "id" integer NOT NULL CONSTRAINT "users_pkey" PRIMARY KEY AUTOINCREMENT,
+    "created_at" datetime NOT NULL,
+    "updated_at" datetime NOT NULL,
+    "name" text NOT NULL,
+    "email" text NOT NULL,
+    "age" integer NOT NULL,
+    CONSTRAINT "users_email_key" UNIQUE ("email")
+)
+-- and "posts", with its foreign key, and an index on "posts"."user_id"
+```
 
 **`FirstOrCreate`** found no user with that email on the first run. It inserted Alice, then both posts in one statement with her new key as `user_id`:
 
@@ -377,7 +373,7 @@ UPDATE "users" SET "age" = ?, "updated_at" = ? WHERE "users"."id" = ?
 </TabItem>
 <TabItem value="postgres" label="PostgreSQL">
 
-**`EnsureCreated`** (PostgreSQL only) created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
+**`EnsureCreated`** created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
 
 ```sql
 CREATE TABLE "users" (

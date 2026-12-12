@@ -1,0 +1,183 @@
+---
+slug: typed-joins-in-go
+title: "Joins were a nightmare: typed joins in Go without codegen"
+description: "How ant joins up to four models with field pointers and a typed Select closure, why it stops at four, and the bugs that outer joins, cross joins and self-joins hid along the way."
+authors: [borderss]
+tags: [go, generics, orm, design]
+image: /img/blog/typed-joins.png
+keywords: [go orm joins, golang join, typed sql go, generic methods, go 1.27, self join, left join, gorm joins, ent, bun]
+---
+
+In the [field pointers post](/blog/field-pointers-as-column-names) I said joins were an absolute nightmare and they'd get a post of their own. This is that post.
+
+A query on one model is easy to type: `db.Users` is a `Table[User]`, every method returns a `Query[User]`, and `All` gives you `[]*User`. A join breaks all of that. The row is now a user _and_ a post, the conditions can be on either, and the result is whatever shape you want out of the pair.
+
+{/* truncate */}
+
+{/*
+```go
+type Comment struct {
+	ID     int64
+	PostID int64
+	Text   string
+	Post   *Post
+}
+
+var Comments = ant.Fields[Comment]()
+
+type Folder struct {
+	ID       int64
+	ParentID *int64
+	Name     string
+	Parent   *Folder
+}
+
+var Folders = ant.Fields[Folder]()
+
+type PageDB struct {
+	ant.Context
+	Users    ant.Table[User]
+	Posts    ant.Table[Post]
+	Comments ant.Table[Comment]
+	Folders  ant.Table[Folder]
+}
+
+var pdb *PageDB
+```
+*/}
+
+## What a join looks like
+
+```go
+rows, err := db.Posts.
+	Join(&Posts.User).
+	Where(ant.Eq(&Users.Name, "Alice")).
+	OrderBy(&Posts.Title).
+	Select(func(p *Post, u *User) string { return u.Name + ": " + p.Title }).
+	All(ctx)
+// SELECT ... FROM "posts"
+// JOIN "users" ON "posts"."user_id" = "users"."id"
+// WHERE "users"."name" = $1
+// ORDER BY "posts"."title"
+```
+
+`Join(&Posts.User)` follows a relation, so ant already knows the `ON`. After it, `Where` and `OrderBy` take a field of either model, and `Select` gets one `*Post` and one `*User` per row. If you misspell `Users.Name` or pass an `int`, it doesn't compile, same as everywhere else.
+
+## The type of a join
+
+`Join` on a `Query[Post]` returns a `Join2[Post, User]`. Join again and you get a `Join3[Post, User, Comment]`, then a `Join4`. Each one has its own `Select`:
+
+```go no-check
+func (j *Join2[A, B]) Select[R any](f func(*A, *B) R) *Projection[R]
+func (j *Join3[A, B, C]) Select[R any](f func(*A, *B, *C) R) *Projection[R]
+```
+
+`Select` declares its own type parameter `R`, the type you return, so it's a generic method and needs Go 1.27. Before that the closure would've had to return `any` and you'd cast on the way out, which kind of defeats the point.
+
+The ugly part is that Go has no variadic type parameters. There's no way to write "a join of N models" once, so `Join2`, `Join3` and `Join4` are three separate types with the same methods written three times: 23, 23 and 17 of them, most of `join.go`'s 469 lines. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(if someone has a trick for this, I'm all ears)</i>
+
+That's also why it stops at four. `Join4` has no `Join` method. Past four models you can join a query with [`JoinSub`](/queries/joins#join-a-query), or write the SQL.
+
+Chaining keeps reading top to bottom, and each step can follow a relation of any model already in the query:
+
+```go
+rows, err := pdb.Comments.
+	Join(&Comments.Post).Join(&Posts.User).
+	Where(ant.Eq(&Users.Name, "Ann")).
+	Select(func(c *Comment, p *Post, u *User) string {
+		return u.Name + "/" + p.Title + "/" + c.Text
+	}).
+	All(ctx)
+// SELECT ... FROM "comments"
+// JOIN "posts" ON "comments"."post_id" = "posts"."id"
+// JOIN "users" ON "posts"."user_id" = "users"."id"
+// WHERE "users"."name" = $1
+```
+
+## The closure runs in Go
+
+EF Core turns a projection into SQL because C# hands it an expression tree it can read. Go hands you a function pointer. ant can't look inside `func(p *Post, u *User) string` to see which fields it reads.
+
+So `Select` fetches every column of every joined model and calls your closure once per row. That's the price: a join of two wide tables reads both in full. When that matters, [`Project`](/queries/projections) names the columns you want and reads only those.
+
+## Bugs the outer joins hid
+
+This is where the nightmare part really came from. An inner join is forgiving. Outer joins are where every shortcut shows up.
+
+**Filters in the wrong place.** A soft delete or a global filter on the joined model goes in the `ON` clause. On an inner or left join that's correct. On a right or full join it's wrong: those keep the joined side's unmatched rows, so a condition in `ON` doesn't remove anything. A deleted post came back, with its user `NULL`. @Gamttae fixed that in v0.8.0 ([#455](https://github.com/skudra-go/ant/pull/455)): ant now reads the filtered model from a derived table.
+
+```go
+rows, err := db.Users.
+	RightJoinOn[Post](ant.EqCol(&Users.ID, &Posts.UserID)).
+	Select(func(u *User, p *Post) string { return p.Title }).
+	All(ctx)
+// with Post given a soft delete:
+// SELECT ... FROM "users"
+// RIGHT JOIN (SELECT * FROM "posts" WHERE "posts"."deleted_at" IS NULL) AS "posts"
+// ON "users"."id" = "posts"."user_id"
+```
+
+**A cross join has no `ON`.** Same filter, different join. `CROSS JOIN "posts" ON ...` isn't SQL any database takes, so a filtered `CrossJoin` failed on PostgreSQL. Since [#418](https://github.com/skudra-go/ant/pull/418) (thanks @Twiink) ant writes it as an inner join with the filter as its `ON`, which returns the same rows:
+
+```sql
+SELECT ... FROM "users" JOIN "posts" ON "posts"."deleted_at" IS NULL
+```
+
+**Two columns called `id`.** Counting a page of joined rows with a `Limit` means counting over a subquery. Both sides have an `id`, and MySQL, MariaDB and SQL Server refuse a derived table with two columns of the same name. So the subquery renames them `ant_1`, `ant_2` and so on:
+
+```go
+n, err := db.Posts.
+	Join(&Posts.User).
+	Where(ant.Eq(&Posts.Published, true)).
+	Limit(20).
+	Count(ctx)
+// SELECT COUNT(*) FROM (
+//   SELECT "posts"."id" AS "ant_1", "posts"."created_at" AS "ant_2", ...
+//   FROM "posts" JOIN "users" ON "posts"."user_id" = "users"."id"
+//   WHERE "posts"."published" = $1 LIMIT $2
+// ) AS "ant_counted"
+```
+
+None of these were hard to fix once found. They were hard to _find_, because each one only shows up on one join type, with a filter, on some of the five databases.
+
+## Self-joins, and where field pointers run out
+
+A folder and its parent are both `Folder`. The second copy gets an alias, so each side scans into its own row:
+
+```go
+pairs, err := pdb.Folders.
+	Join(&Folders.Parent).
+	Select(func(child, parent *Folder) string { return parent.Name + "/" + child.Name }).
+	All(ctx)
+// SELECT ... FROM "folders" JOIN "folders" AS "t1" ON "folders"."parent_id" = "t1"."id"
+```
+
+Here's the limit. `&Folders.Name` is one address in one probe. ant can't tell whether you meant the child's name or the parent's, so a condition on a self-joined model always applies to the first side:
+
+```go
+pdb.Folders.Join(&Folders.Parent).Where(ant.Eq(&Folders.Name, "docs"))
+// ... WHERE "folders"."name" = $1   (the child, never "t1")
+```
+
+Filtering on the parent's name needs a subquery or raw SQL today. It's the one place where "columns are field pointers" really doesn't stretch, and I don't have a good answer yet. A second probe per alias would work, but it's yet another variable to declare.
+
+## Sometimes you don't want a join
+
+A join gives one flat row per match. If what you want is posts with their author attached, that's `Include`, which loads in a second query, or `IncludeJoined`, which does it in the same statement with a `LEFT JOIN`:
+
+```go
+posts, err := db.Posts.IncludeJoined(&Posts.User).OrderBy(&Posts.Title).All(ctx)
+// SELECT "posts"."id", ..., "ant_joined0"."id", "ant_joined0"."name", ...
+// FROM "posts" LEFT JOIN "users" AS "ant_joined0" ON "posts"."user_id" = "ant_joined0"."id"
+// ORDER BY "posts"."title"
+```
+
+You get `[]*Post` back with `User` filled in, and a post with no author stays in the list with `User` set to `nil`.
+
+## Try ant
+
+The [Joins](/queries/joins) page has every kind: left, right, full, cross, `JoinOn` on any condition, joining a query, and lateral joins for the newest rows per parent. The [Quick start](/quick-start) runs a complete program on SQLite with no server, and the code is on [GitHub](https://github.com/skudra-go/ant).
+
+## What I'd like to hear
+
+Does `Select(func(p *Post, u *User) R)` feel natural, or would you rather name a struct and have ant fill it, like `Project` does? And for self-joins: would you declare a second probe for the alias, or is a subquery fine for the few times it comes up?

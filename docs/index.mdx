@@ -95,8 +95,8 @@ Single-row queries cost about the same in every library. Change tracking makes l
   <Route to="/tracking/save-changes" title="Change tracking">`SaveChanges` writes only the columns that changed.</Route>
   <Route to="/writing/upsert-and-merge" title="Writes">Upserts, `MERGE`, bulk writes and a guard against unfiltered updates.</Route>
   <Route to="/transactions" title="Transactions">Savepoints, isolation levels, retries on deadlocks and serialization failures, and read replicas.</Route>
-  <Route to="/lifecycle/soft-deletes" title="Lifecycle">Soft deletes, timestamps, global filters, hooks, validation and optimistic concurrency.</Route>
-  <Route to="/migrations/overview" title="Migrations">Plain SQL generated from your structs, reviewed before it runs, with drift checks.</Route>
+  <Route to="/lifecycle/soft-deletes" title="Lifecycle">Soft deletes, timestamps, global filters that guard reads and writes, hooks, validation and optimistic concurrency.</Route>
+  <Route to="/migrations/overview" title="Migrations">Plain SQL generated from your structs on all five databases, reviewed before it runs, with drift checks.</Route>
   <Route to="/queries/raw-sql" title="Raw SQL">Raw queries scan into structs. Raw fragments fit inside typed queries.</Route>
   <Route to="/tooling/metrics-and-tracing" title="OpenTelemetry and metrics">A span per statement with `contrib/otel`, Prometheus metrics, and logging through `log/slog`.</Route>
   <Route to="/tooling/antvet" title="antvet">A `go vet` analyzer for field pointers from the wrong model and `Find` keys of the wrong type.</Route>
@@ -117,7 +117,7 @@ ant needs Go 1.27 or later, because it uses generic methods. It is pre-1.0, so t
 |  | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Queries, writes, relations, tracking, transactions | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Migrations | ✓ |  |  |  |  |
+| Migrations | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 PostgreSQL gets every feature first. [Databases](/reference/databases) lists the gaps and how ant handles them.
 

@@ -59,11 +59,11 @@ RELEASE SAVEPOINT ant_sp_1
 
 :::note[What a rerun sees]
 
-Before a rerun, the tracker forgets what the failed run loaded or added, so the next run reads its rows afresh and inserts an added entity once. Entities tracked before the transaction stay, with any change the failed run made to them, so load what the function changes inside it.
+Before a rerun, the tracker forgets what the failed run loaded or added, so the next run reads its rows afresh and inserts an added entity once.
 
 :::
 
-The function runs from the top each time. If it changes an entity tracked before the transaction, a tracked read returns that same instance, edits included, so a function that changes `source.Balance` subtracts twice on the second run. Loading inside the function, as above, gives each run the rows afresh. Reading with `NoTracking` and writing with a bulk `Update` avoids the tracker altogether:
+Entities tracked before the transaction stay, with any change the failed run made to them, and a tracked read returns that same instance. A function that changes such a `source.Balance` subtracts twice on the second run, so load what the function changes inside it, as above. Reading with `NoTracking` and writing with a bulk `Update` avoids the tracker altogether:
 
 ```go
 err := db.Tx(

@@ -21,7 +21,7 @@ ant needs Go 1.27 or later, because its API uses generic methods. Each release s
 | Database | Status |
 | --- | --- |
 | PostgreSQL 13 to 18 | Supported: the whole suite passes on each, as of 2026-11-01 |
-| MySQL 8.4, MariaDB 11.8, SQLite (modernc 1.61), SQL Server 2022 | Queries and writes: the conformance and concurrency suites pass. No migrations |
+| MySQL 8.4, MariaDB 11.8, SQLite (modernc 1.61), SQL Server 2022 | Supported: the conformance and concurrency suites pass, and the feature suite's migrations section. Each lacks some of PostgreSQL's features |
 
 `MERGE` needs PostgreSQL 15. Everything else works from 13. PostgreSQL 12 and older are out of support upstream and untested here. The comments in each dialect name the oldest versions expected to work, from their documentation, but only the versions above have been run.
 
@@ -29,7 +29,48 @@ ant runs on the `pgx` driver through `database/sql`. `pgxext` needs pgx. See [da
 
 ## Breaking changes so far
 
-The latest release is v0.6.0. Before it came v0.1.0, v0.2.0, v0.3.0, v0.3.1, v0.3.2, v0.4.0, v0.5.0 and v0.5.1.
+The latest release is v0.8.0. Before it came v0.1.0, v0.2.0, v0.3.0, v0.3.1, v0.3.2, v0.4.0, v0.5.0, v0.5.1, v0.6.0 and v0.7.0.
+
+### v0.8.0
+
+Global filters guard writes, and logs stop quoting the database's errors:
+
+| Before | Now |
+| --- | --- |
+| A MySQL or MariaDB DSN with `loc=Local`, or a zone such as `loc=Europe%2FLondon`, opened | `ant.Open` refuses it. Leave `loc` out or use `loc=UTC`, and check whether rows written under a local clock need converting. See [import a driver](/reference/databases#import-a-driver) |
+| `b.HasOne(&Folders.Parent)` with no `ForeignKey` loaded the parent as if it were a belongs-to | `Open` fails with `ErrNoForeignKey`. For a key on the owner, such as `ParentID`, use `BelongsTo(...).ForeignKey(...)` |
+| A model that embeds an unexported struct by pointer (`*base`) skipped its fields | `Open` fails with `ErrBadSchema`. Embed it by value, or export the type |
+| The logger and the tracer recorded the driver's error text, with any value the database quoted in it | They record `database error: SQLSTATE 23505 (conflict)`. `ant.LogValues()` and `otel.WithErrorValues()` bring the full text back. See [logging](/tooling/logging) |
+| `SaveChanges` wrote by the key alone | Its updates and deletes carry the model's filters, so a save through a context the filter rejects fails, and a key for a row the filter hides gives `ErrConcurrency`. Use a bulk `Update` with `IgnoreFilters` for writes that cross tenants. See [global filters](/lifecycle/global-filters) |
+
+The rest are additions and fixes:
+
+- `ErrorKind` has a `String` method, and `ant.SafeErrorText` renders an error with no value in it. See [errors](/tooling/errors).
+- A model that embeds an unexported struct maps that struct's exported fields. A named bool reads back on MySQL, MariaDB and SQLite.
+- `InsertFrom` fills timestamps, the version and the discriminator. An upsert through a model that shares its table by a discriminator leaves the other kinds' rows alone, and an upsert's conflict update carries the model's filters.
+- Aggregates of a nullable time come back in UTC on PostgreSQL. On SQLite a `decimal.Decimal` compared with an expression compares as a number. A soft delete or filter on the joined side of `RightJoinOn` or `FullJoinOn` keeps its rows out.
+- `Tx` returns your callback's error itself when the rollback succeeds, so `err == ErrX` holds.
+- `migrate diff` renames a foreign key on MySQL and MariaDB by dropping and adding it. A migration that fails partway there tells you to finish it and run `baseline`, or undo it and run `repair`.
+
+### v0.7.0
+
+Migrations run on all five databases, and migration support is made of parts you can replace:
+
+| Before | Now |
+| --- | --- |
+| `schema.Dialect` was an interface | It is a struct of five parts: `Names`, `Types`, `DDL`, `Inspector` and `Runner`. `schema.Of`, `Script`, `Statements` and the naming helpers take a `*schema.Dialect`, and `migrate.Config.Render` is `func(*schema.Plan, *schema.Dialect) (string, error)`. See [replace a part, or add a database](/migrations/custom-dialect) |
+| `ValidationError.Field` was the Go name, as in `ant: User.Email: ...` | It is the name the client sent: the json tag, with the path through embedded structs, or the Go name when there is no tag, as in `ant: User.email: ...`. See [validation](/lifecycle/validation) |
+
+The rest are additions and fixes:
+
+- `diff`, `up`, `status`, `drift`, `script`, `EnsureCreated` and `SchemaOf` work on MySQL, MariaDB, SQLite and SQL Server. See [migrations on each database](/reference/databases#migrations).
+- `ant.KindOf` sorts an error into one of seven kinds for a handler. `Query.Check` runs a model's rules over rows already stored. See [errors](/tooling/errors).
+- `migrate up`, `status`, `baseline`, `repair` and `seed` print the server and database they reached and where the DSN came from. A failed migration names its line and statement, and `drift` names what it compared.
+- `Link` works with a join table that is a model of its own.
+- `InsertMany` reads back what the database fills in, like `Insert`. `FirstOrCreate`, `FirstOrNew` and `Reload` read from the primary.
+- Grouping by an expression that binds values works on every database, and `Div` on integers stays integer. See [integer arithmetic](/reference/databases#integer-arithmetic).
+- A named argument used twice in raw SQL binds at each use on MySQL, MariaDB and SQLite. A filtered `CrossJoin` renders as an inner join. A page number whose offset overflows returns `ErrPaging`.
+- A new `unique` NOT NULL column on a table with rows migrates. `ids.UUIDv7`, `ids.UUID` and `ids.ULID` keep increasing within a millisecond. `anttest.Load` loads a `{}` row of defaults.
 
 ### v0.6.0
 

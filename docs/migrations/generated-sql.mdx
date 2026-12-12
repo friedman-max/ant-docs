@@ -3,7 +3,7 @@ title: Generated SQL
 description: What diff writes for each kind of change, which changes it warns about, and how to edit the result.
 ---
 
-`diff` writes a starting point, and the file is yours to edit. It orders the statements so PostgreSQL accepts them, warns about anything that can lose data or fail, and leaves a comment when a choice is yours to make. The examples are real output.
+`diff` writes a starting point, and the file is yours to edit. It orders the statements so the database accepts them, warns about anything that can lose data or fail, and leaves a comment when a choice is yours to make. The examples are real output, from PostgreSQL unless a heading says otherwise. [What changes on the other databases](#other-databases) comes after them.
 
 ## Read the warnings
 
@@ -97,7 +97,7 @@ Left as it is, the file fails on a table with rows with `column "maker_id" conta
 
 ## Fill a new column from existing data
 
-`Handle` is required and unique, so the zero value gives every existing user the same empty string:
+`Handle` is required and unique. A zero value as the default would give every existing user the same empty string, and the unique constraint would fail on the duplicates the default itself wrote. So `diff` adds the column as `NULL`, makes it `NOT NULL`, and adds the constraint last, and leaves the rows in between to you:
 
 ```go
 type User struct {
@@ -108,14 +108,18 @@ type User struct {
 }
 ```
 
-`up` rolls the file back and stops:
+```sql
+-- WARNING: existing rows of people need distinct values for the unique column handle, which a zero DEFAULT would duplicate. The column is added NULL and made NOT NULL below; fill it first with a distinct value per row, as UPDATE people SET handle = ...; or the file fails on a table with rows.
+ALTER TABLE "people" ADD COLUMN "handle" text;
+-- spot-next-line
+-- UPDATE "people" SET "handle" = ...;   <- yours
+ALTER TABLE "people" ALTER COLUMN "handle" SET NOT NULL;
 
-```text
-Error: ant: migration 0016_add_handle failed and was rolled back: ERROR: could not create unique index "people_handle_key" (SQLSTATE 23505)
-  Key (handle)=() is duplicated.
+-- WARNING: this fails if people already holds duplicates of (handle).
+ALTER TABLE "people" ADD CONSTRAINT "people_handle_key" UNIQUE ("handle");
 ```
 
-Edit the file to add the column as nullable, fill it, then make it required and unique:
+Applied as it is, the file rolls back at `SET NOT NULL`, with `contains null values`. Add an `UPDATE` that gives each row its own value:
 
 ```sql
 ALTER TABLE "people" ADD COLUMN "handle" text;
@@ -126,6 +130,8 @@ ALTER TABLE "people" ALTER COLUMN "handle" SET NOT NULL;
 
 ALTER TABLE "people" ADD CONSTRAINT "people_handle_key" UNIQUE ("handle");
 ```
+
+If the value you write is the same for every row, the constraint fails and the migration rolls back, as in [troubleshooting](/migrations/troubleshooting#a-migration-failed). On PostgreSQL a `uuid` column keeps a per-row `gen_random_uuid()` default instead, since it gives every row a different value.
 
 The snapshot records your models, not the SQL, so an edit that reaches the same schema changes nothing else. `drift` confirms it:
 
@@ -186,8 +192,6 @@ go run ./cmd/migrate diff rename_users --rename users=peple
 ```text
 Error: ant: rename "users=peple": models have no table peple; new tables in the models: people
 ```
-
-Before this check, a typo renamed the table to the typo and then dropped it, with its rows.
 
 ### Several renames at once
 
@@ -453,9 +457,73 @@ func (Ticket) Configure(b *ant.ModelBuilder[Ticket]) {
 CREATE INDEX "tickets_views_idx" ON "tickets" ("views" DESC NULLS LAST);
 ```
 
-## Names PostgreSQL would cut
+## Other databases {#other-databases}
 
-PostgreSQL cuts a name after 63 bytes, so two long names can become one. `diff` refuses a longer name:
+`diff`, `up`, `check` and `drift` work the same on MySQL, MariaDB, SQLite and SQL Server, with the same flags. The SQL is the database's own, and a few changes take another shape. What a database can't do at all, `diff` refuses with `schema.ErrUnsupported` and the reason, before it writes the file. [Databases](/reference/databases) has the matrix.
+
+### MySQL and MariaDB run DDL without a transaction
+
+These databases commit around every statement that changes a table, so a transaction can't hold such a file. `diff` writes it without one, and the header says so:
+
+```sql
+-- ant:no-transaction
+-- mysql commits each statement that changes a table as it runs it, so this file runs without a transaction.
+-- If it fails partway, the statements before the failing one stay applied: finish it by hand and run baseline for this version, or remove what ran and run repair.
+
+ALTER TABLE `people` ADD COLUMN `bio` varchar(255) NULL;
+```
+
+If a statement fails, the ones before it stay applied. `up` records the file as failed, names the statement, and refuses to go on until you have dealt with it: [troubleshooting](/migrations/troubleshooting#a-no-transaction-migration-failed-partway) says how. Keep a risky change in a file of its own, so a failure leaves one statement to look at. A file that only changes rows keeps its transaction.
+
+Renaming a foreign key, as happens with a table rename, is a drop and an add there, since neither database has `RENAME CONSTRAINT` for one.
+
+### SQLite rebuilds the table
+
+`ALTER TABLE` on SQLite adds a column, drops one nothing uses, and renames. A change to a column's type, nullability, default, key or checks makes a new table, copies the rows, drops the old one and renames the new one, as [SQLite's documentation](https://www.sqlite.org/lang_altertable.html#otheralter) describes. Here a status column gains a value, which changes its `CHECK`:
+
+```sql
+-- ant:defer-foreign-keys
+-- Foreign keys are checked once this file has run, not as each statement runs, so a table can be rebuilt.
+
+-- WARNING: this fails if any row of tickets breaks the check.
+-- SQLite's ALTER TABLE cannot make this change, so the table is made again and its rows copied:
+-- https://www.sqlite.org/lang_altertable.html#otheralter
+CREATE TABLE "ant_new_tickets" (
+    "id" integer NOT NULL CONSTRAINT "tickets_pkey" PRIMARY KEY AUTOINCREMENT,
+    "status" text NOT NULL,
+    "qty" integer NOT NULL,
+    CONSTRAINT "tickets_status_check" CHECK ("status" IN ('open', 'waiting', 'closed'))
+);
+INSERT INTO "ant_new_tickets" ("id", "status", "qty") SELECT "id", "status", "qty" FROM "tickets";
+-- ...
+DROP TABLE "tickets";
+PRAGMA legacy_alter_table = ON;
+ALTER TABLE "ant_new_tickets" RENAME TO "tickets";
+PRAGMA legacy_alter_table = OFF;
+```
+
+`-- ant:defer-foreign-keys` makes `up` turn foreign keys off before the file's transaction, check every row before it commits, and turn them back on. A row that breaks a key fails the file. A rebuild copies every row, so on a large table it takes a while and holds the write lock.
+
+When a rebuild adds a column that is required and unique, the file has the same `UPDATE` placeholder as [above](#fill-a-new-column-from-existing-data), before the rows are copied.
+
+### SQL Server drops what depends on a column
+
+SQL Server refuses to change a column's type or nullability while an index, key or check uses it. `diff` drops them before the change and makes them again after, and it finds a default by its column, so a default that was made by hand under a name SQL Server chose is dropped too. A column can't gain or lose `IDENTITY` there: `diff` refuses, and says to add a column, copy the values and drop the old one by hand.
+
+### Enums, indexes and the rest
+
+An enum is a column type on MySQL and MariaDB, and text with a `CHECK` on SQLite and SQL Server. Adding a value rewrites that type or check:
+
+```sql
+-- WARNING: changing tickets.status from enum('open','closed') to enum('open','waiting','closed') may fail or lose data, depending on existing values.
+ALTER TABLE `tickets` MODIFY COLUMN `status` enum('open','waiting','closed') NOT NULL;
+```
+
+`Concurrently()` on an index is a plain `CREATE INDEX` on these databases, and the file keeps its transaction where the database has one. A feature the database lacks is refused: sequences on MySQL, MariaDB and SQLite, schemas on SQLite, partial indexes on MySQL and MariaDB, and `INCLUDE` columns everywhere but PostgreSQL and SQL Server. The sections below on enum values, sequences, partitions and `Concurrently` describe PostgreSQL.
+
+## Names a database would cut {#names-postgresql-would-cut}
+
+PostgreSQL cuts a name after 63 bytes, MySQL and MariaDB after 64, and SQL Server after 128, so two long names can become one. SQLite has no limit. `diff` refuses a longer name:
 
 ```text
 Error: ant: index name "tickets_a_very_long_index_name_that_goes_well_beyond_the_limit_of_sixty_three_bytes" is 83 bytes, and postgres keeps only 63: give it a shorter one

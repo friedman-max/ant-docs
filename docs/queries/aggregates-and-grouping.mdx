@@ -103,6 +103,8 @@ groups, err := ant.Project[AgeGroup](
 // FROM "users" GROUP BY "users"."age" / 10 ORDER BY "users"."age" / 10
 ```
 
+An expression that binds a value, such as `ant.Col(&Users.Age).Div(10)`, groups on every database. Select it too, with `IntoExpr` as above, if you filter or order by it: on MySQL and MariaDB the database refuses `Having` on a grouped expression that isn't selected, and MySQL refuses `Order` on one too.
+
 ## Aggregate functions
 
 | Function | Result |
