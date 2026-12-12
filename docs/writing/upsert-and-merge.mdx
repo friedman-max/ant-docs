@@ -59,6 +59,10 @@ An upsert offers your struct as a new row, so it checks the [validation rules](/
 
 `Upsert` writes one row and ignores relation fields, as `InsertMany` does: `Posts` on the struct is not saved, and no error says so. To save a graph, use [`Insert`](/writing/insert#insert-a-whole-graph).
 
+### Another tenant's row is left alone {#another-tenants-row}
+
+The conflict update carries the model's [global filters](/lifecycle/global-filters), and `InsertMany` with `WithConflict` does the same. When the unique value belongs to a row the filters hide, such as another tenant's, nothing is written and `Upsert` returns `false`, so the row can't move to the caller's tenant. The insert half isn't filtered, so set the tenant on the struct yourself.
+
 ## Choose what changes
 
 ```go
@@ -186,7 +190,7 @@ n, err := db.Users.InsertMany(ctx, users, ant.WithConflict(ant.OnConflict(&Users
 // ON CONFLICT ("email") DO UPDATE SET "age" = "excluded"."age", "updated_at" = $13
 ```
 
-Rows that conflict may be skipped, so `InsertMany` doesn't copy keys back when it has a conflict clause.
+Rows that conflict may be skipped, so with a conflict clause `InsertMany` reads back only generated keys.
 
 ## Versioned rows
 

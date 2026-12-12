@@ -41,7 +41,7 @@ CREATE EXTENSION IF NOT EXISTS citext;
 
 ## Views and functions
 
-Files in `migrations/code` run after the versioned ones, in name order, and again whenever they change, and after any versioned migration that runs later, since it may have dropped the view to change a column the view reads. The file stays the one definition of the view or function. Number them if one depends on another, as in `10_views/` and `20_functions/`. Each file must be safe to run again.
+The SQL in these files is your database's own; the examples are PostgreSQL's. Files in `migrations/code` run after the versioned ones, in name order, and again whenever they change, and after any versioned migration that runs later, since it may have dropped the view to change a column the view reads. The file stays the one definition of the view or function. Number them if one depends on another, as in `10_views/` and `20_functions/`. Each file must be safe to run again.
 
 ```sql title="migrations/code/10_post_stats.sql"
 -- spot-start
@@ -73,7 +73,7 @@ Put it in a package that `cmd/migrate` and any program calling `migrate.Up` both
 
 ## Statements that refuse a transaction
 
-`-- ant:no-transaction` at the top of a file runs it without one, a statement at a time. `diff` adds it when it writes `CREATE INDEX CONCURRENTLY`, and when a file adds an enum value that the same file then uses (see [generated SQL](/migrations/generated-sql#add-an-enum-value)).
+`-- ant:no-transaction` at the top of a file runs it without one, a statement at a time. `diff` adds it when it writes `CREATE INDEX CONCURRENTLY`, when a file adds an enum value that the same file then uses (see [generated SQL](/migrations/generated-sql#add-an-enum-value)), and on MySQL and MariaDB for any file that changes a table, since those databases commit around each such statement.
 
 ```sql
 -- spot-next-line

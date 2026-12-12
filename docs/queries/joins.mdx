@@ -5,6 +5,8 @@ description: Follow relations, or join on any condition, across up to four model
 
 A join follows a relation or any condition you give it. Conditions and ordering can use any joined model. `Select` turns each joined row into a value of your own.
 
+[Typed joins in Go without codegen](/blog/typed-joins-in-go) explains how this API came about, next to GORM, Bun and ent.
+
 ## Join through a relation
 
 `Join` follows a `*T` relation, and `JoinMany` follows a `[]T` one, giving one result per related row.
@@ -117,7 +119,19 @@ rows, err := db.Users.
 
 Conditions passed to the join go in the `ON` clause. On a left join, a published-only condition in `ON` keeps users with no published posts. The same condition in `Where` drops them.
 
-`LeftJoinOn`, `RightJoinOn` and `FullJoinOn` work the same way. `CrossJoin[Post]()` takes no condition and pairs every row with every row:
+`LeftJoinOn`, `RightJoinOn` and `FullJoinOn` work the same way. A soft delete or global filter on the joined model goes in `ON` on an inner or left join. A right or full join keeps the joined side's unmatched rows, so a filter in `ON` wouldn't remove them, and a deleted post would come back with an empty user. There ant reads the filtered model from a derived table instead, and does the same for the query's own model when it has a filter. With `Post` given a soft delete:
+
+```go
+rows, err := db.Users.
+	RightJoinOn[Post](ant.EqCol(&Users.ID, &Posts.UserID)).
+	Select(func(u *User, p *Post) string { return p.Title }).
+	All(ctx)
+// SELECT ... FROM "users"
+// RIGHT JOIN (SELECT * FROM "posts" WHERE "posts"."deleted_at" IS NULL) AS "posts"
+// ON "users"."id" = "posts"."user_id"
+```
+
+`CrossJoin[Post]()` takes no condition and pairs every row with every row:
 
 ```go
 pairs, err := db.Users.
@@ -125,6 +139,12 @@ pairs, err := db.Users.
 	Select(func(u *User, p *Post) string { return u.Name + "/" + p.Title }).
 	All(ctx)
 // SELECT ... FROM "users" CROSS JOIN "posts"
+```
+
+When the joined model has a soft delete or a global filter, ant writes its condition as an inner join's `ON`, since no database takes an `ON` after `CROSS JOIN`. The rows are the same:
+
+```sql
+SELECT ... FROM "users" JOIN "posts" ON "posts"."deleted_at" IS NULL
 ```
 
 `JoinUsing[Post](&Users.ID)` joins on a column both tables have. Call it on a query: `db.Users.Query().JoinUsing[Post](&Users.ID)`.

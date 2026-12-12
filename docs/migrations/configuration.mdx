@@ -16,6 +16,7 @@ Pass `migrate.Config` to `migrate.Main` for the command line tool, or to `migrat
 | `Render` | `schema.Script` | Replace how a plan becomes SQL |
 | `HistoryTable`, `HistorySchema` | `ant_migrations` | Where applied migrations are recorded |
 | `DSN` | none | The fallback after `--dsn` and `DATABASE_URL` |
+| `Options` | none | The `ant.Option`s your application opens with, such as `ant.WithNaming` and `ant.WithMigrations`: see [replace a part](/migrations/custom-dialect) |
 | `Skip` | none | Versions to leave unapplied |
 | `OutOfOrder` | off | Let an older pending migration run |
 | `Ignore` | none | Names for `drift` to overlook, such as `legacy_*` or `users.handmade_idx`: see [adopting](/migrations/adopting#leave-tables-out) |
@@ -47,7 +48,7 @@ type Source interface {
 ```go
 config := migrate.Config{
 	// spot-start
-	Render: func(plan *schema.Plan, d schema.Dialect) (string, error) {
+	Render: func(plan *schema.Plan, d *schema.Dialect) (string, error) {
 		text, err := schema.Script(d, plan)
 		if err != nil {
 			return "", err
@@ -63,6 +64,6 @@ config := migrate.Config{
 }
 ```
 
-Anything you add goes after those comments. A directive below the first statement would not be read, so `up` refuses such a file.
+The `SET` is PostgreSQL's; write the statement your database takes. Anything you add goes after those comments. A directive below the first statement would not be read, so `up` refuses such a file.
 
 <Tests path="migrations/source_test.go" />

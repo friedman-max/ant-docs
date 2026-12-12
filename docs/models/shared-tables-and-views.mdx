@@ -55,6 +55,8 @@ cats, err := db.Cats.Where(ant.Eq(&Cats.Name, "Rex")).All(ctx)
 
 Migrations see one table. A column that only one model declares, such as `barks`, allows `NULL`.
 
+Writes stay inside the model's kind too. An `Upsert` through `Dogs` that conflicts with a cat's row leaves the cat alone: it changes nothing, reports `false`, and doesn't turn the row into a dog. `InsertMany` and `InsertFrom` with `WithConflict` carry the same guard, on MySQL and MariaDB as a `CASE` on each assignment, since `ON DUPLICATE KEY UPDATE` takes no `WHERE`.
+
 {/*
 ```go
 type AnimalsDB struct {
@@ -108,7 +110,7 @@ A tracked row from a view can't be saved either: `SaveChanges` returns `ant.ErrR
 
 ## Put a table in a schema
 
-`b.Schema` places a table in a database schema. Migrations create the schema and qualify every name.
+`b.Schema` places a table in a database schema. Migrations create the schema and qualify every name. SQLite has no schemas, so `diff` refuses it there.
 
 ```go
 func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) {

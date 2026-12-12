@@ -46,7 +46,7 @@ err = session.SaveChanges(ctx)
 // -- $1 = "first", $2 = 2, $3 = 1, $4 = 1
 ```
 
-If no row matches, the row changed or was deleted since you loaded it. The save returns `ant.ErrConcurrency` and writes nothing.
+If no row matches, the row changed, was deleted since you loaded it, or is hidden from the context by a [global filter](/lifecycle/global-filters). The save returns `ant.ErrConcurrency` and writes nothing.
 
 ## Detect a collision
 

@@ -13,6 +13,8 @@ pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" > schema.sql
 
 `--no-owner` and `--no-privileges` leave out the roles of the server you dumped, which another database, such as CI's or a teammate's, may not have.
 
+On MySQL and MariaDB use `mysqldump --no-data`, on SQLite the `.schema` command of the `sqlite3` shell, and on SQL Server your usual scripting tool. The commands below are the same on every database. Read the dump before you commit it: `adopt` takes any SQL file, and a new database will run what it holds.
+
 ## Write the models
 
 Write them by hand or with [the prompt below](#a-prompt-for-your-assistant), and add a [`cmd/migrate/main.go`](/migrations/overview#set-up).

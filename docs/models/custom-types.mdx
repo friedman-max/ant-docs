@@ -7,7 +7,7 @@ Any type `database/sql` can read and write works as a column. ant adds types suc
 
 ## Enums and other named types
 
-A named type over a basic type, such as a Go enum, needs no methods.
+A named type over a basic type, such as a Go enum, needs no methods. That includes a named bool, `type Active bool`, and `*Active`: MySQL, MariaDB and SQLite return a bool as an integer, and ant reads it back into the named type on all three.
 
 ```go
 // spot-next-line
@@ -78,7 +78,7 @@ func (m *Money) parse(text string) error {
 ```
 */}
 
-Without `ColumnType`, set the column type in `Configure` with `b.Column(&...).Type("numeric(19,4)")`, or migrations stop with `ant.ErrNoColumnType`.
+Without `ColumnType`, set the column type in `Configure` with `b.Column(&...).Type("numeric(19,4)")`, or migrations stop with `ant.ErrNoColumnType`. To give a type the same column on every model without naming it each time, replace the migrations' `Types` part: see [Replace a part, or add a database](/migrations/custom-dialect).
 
 Use a custom type for a value with its own encoding, such as a phone number. Use [`ant.JSON`](#json) for a document you may query inside.
 

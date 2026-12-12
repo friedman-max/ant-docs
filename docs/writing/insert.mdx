@@ -41,7 +41,7 @@ err := db.Users.Insert(ctx, alice, bob)
 err = db.Users.Insert(ctx, users...)
 ```
 
-For thousands of rows, use [`InsertMany`](/writing/bulk#insert-many-rows), which splits the work into batches.
+For thousands of rows, use [`InsertMany`](/writing/bulk#insert-many-rows), which splits the work into batches and reads back generated keys and defaults as `Insert` does.
 
 ## Insert a whole graph
 
@@ -103,6 +103,8 @@ user, created, err := db.Users.FirstOrCreate(
 ```
 
 If another writer inserts the row between the read and the insert, the unique constraint stops yours and you get the winner's row back. The conditions should match a unique column. Inside a transaction the re-read locks the row `FOR UPDATE`, so it sees the row even on MySQL's default `REPEATABLE READ`, and two callers that both lost the insert don't deadlock when they update it next.
+
+`FirstOrCreate`, `FirstOrNew` and `Reload` read from the primary even when the context has replicas, so a lagging replica can't hand back a stale row or miss one you just wrote.
 
 `FirstOrNew` does the same without saving. Its bool reports whether a row was found.
 

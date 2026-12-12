@@ -80,9 +80,15 @@ func main() {
 | Name | `db.` and the statement's operation in lower case: `db.select`, `db.insert`, `db.update`, `db.delete`, `db.merge`, or a savepoint command (`db.savepoint`, `db.rollback`, `db.release`, `db.save`). Every other statement is `db.query` |
 | Kind | Client |
 | `db.query.text` | The SQL, with placeholders. Values are never recorded |
-| Status | Error, with the error recorded, when the statement fails |
+| Status | Error when the statement fails, with a value-free description such as `database error: SQLSTATE 23505 (conflict)`, since a database's own message can quote a value. `otel.WithErrorValues()` records the driver's full text instead |
 
 The operation is the statement's first word, after any comments and opening parentheses, so a `/* tag */` comment or a hint does not change it. A `WITH` statement is named after the statement its common table expressions feed: `WITH a AS (...) DELETE ...` is `db.delete`. Any statement the tracer cannot name with certainty, such as `CREATE TABLE` or `PRAGMA`, is `db.query`, so span names stay a small, fixed set.
+
+For a tracing backend you trust with your data, record the full error text:
+
+```go
+tracer := otel.New(provider.Tracer("ant"), otel.WithErrorValues())
+```
 
 Pass the request's context to every ant call: the span is a child of the request's span only if the context carries it. With `otelhttp`, a request's trace then shows each statement.
 

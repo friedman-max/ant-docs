@@ -1,0 +1,161 @@
+---
+slug: benchmarking-go-orms
+title: "Benchmarking a Go ORM against GORM, Bun and ent: what nearly made the numbers wrong"
+description: "Four traps from benchmarking ant against GORM, Bun, ent and database/sql on PostgreSQL, the numbers after fixing them, and the rows where ant loses. Go ORM performance, measured and rerunnable."
+authors: [borderss]
+tags: [go, orm, design]
+image: /img/blog/benchmarks.png
+keywords: [go orm benchmark, gorm vs bun vs ent, golang orm performance, fastest go orm, pgx, postgresql benchmark, go benchmark methodology, sqlc]
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+Benchmarks published by an ORM's own author deserve some suspicion. I'd rather show the work than ask you to trust me, so this post isn't really about who won. It's about the four things that made my first numbers wrong while benchmarking [ant](https://github.com/skudra-go/ant) against GORM 1.31, Bun 1.3, ent 0.14 and plain `database/sql` on PostgreSQL.
+
+Two of them made _other_ libraries look slow for reasons that had nothing to do with their code. Which is exactly the kind of thing that ends up in a README and gets quoted for years...
+
+The numbers are at the end, including the rows where ant comes last. Everything is in [`tools/compare`](https://github.com/skudra-go/ant/tree/main/tools/compare), so you can rerun it and tell me where I'm still wrong.
+
+{/* truncate */}
+
+## The setup
+
+Seven benchmarks over a table of 1000 users with 5 posts each:
+
+| Benchmark | What it does |
+| --- | --- |
+| `Read1000` | every user, 1000 rows |
+| `FindOne` | one user by key |
+| `FilteredQuery` | `age > 30 AND name LIKE 'user 1%'`, by name, 10 rows |
+| `Include100` | 100 users and their 500 posts, in two queries |
+| `Insert` | one user |
+| `UpdateOneColumn` | `UPDATE ... SET age` by key, without loading the row |
+| `LoadEditSave` | load a user, change the age, save it |
+
+All the libraries share one connection pool. Plain `database/sql` is the baseline, it stands in for sqlc which generates the same kind of code.
+
+Before any timing, `TestSameQuery` runs one realistic query (users over 18 with their posts, sorted, 10 at a time) through all four libraries and checks they return the same rows. Comparing four queries that quietly do different work would be pointless, and that test is how I know they don't.
+
+## Trap 1: the disk was the benchmark
+
+The first write numbers were noise. Inserts and updates took milliseconds, not microseconds, and the order of the libraries changed every run.
+
+It was `fsync`. PostgreSQL waits for the write-ahead log to hit the disk before it reports a commit, and on my machine (PostgreSQL in Docker on WSL2) that wait was up to 9 ms and swung around by about ±90%. Every library's insert is a few hundred microseconds of actual work. The disk was ten times bigger than that and random, so it completely hid the libraries.
+
+The fix is one setting in the DSN:
+
+```go
+dsn += "&search_path=ant_compare&synchronous_commit=off"
+```
+
+With `synchronous_commit=off` a commit doesn't wait for the disk. You wouldn't run production like this, and that's fine. The disk wait is the same for every library, so taking it out leaves only the part that's actually different. The results say so right next to the table.
+
+## Trap 2: Bun's inserts were slow, and it wasn't Bun
+
+With the disk out of the way, Bun's insert was taking about three times as long as everyone else's.
+
+Bun builds SQL with the values inlined into the text, instead of sending `$1` placeholders and the arguments separately. pgx, the driver underneath, caches prepared statements by default. Every insert with different values is different SQL text, so pgx prepares it as a brand new statement every time. That's an extra round trip per insert, and a cache that never hits.
+
+Setting [`default_query_exec_mode=simple_protocol`](https://pkg.go.dev/github.com/jackc/pgx/v5#QueryExecMode) in the DSN brought Bun's insert down to 452 µs, level with the others. The published table keeps the default though, because that's what a Bun user gets out of the box, and the 452 µs is written next to it. Silently tuning one library would be less honest, and not mentioning the setting would be unfair to Bun.
+
+There's a related Bun detail: without `nullzero,notnull,default:current_timestamp` on the timestamp fields, plus database defaults, Bun writes zero timestamps on insert. The benchmark models have those tags, so all four libraries write the same row.
+
+## Trap 3: ent's update sends four statements
+
+ent's `LoadEditSave` took more than twice as long as the rest. Looked like a performance problem until I logged the SQL.
+
+ent's `UpdateOne` runs in a transaction and reads the row back after updating it, so one load-edit-save sends four statements where the others send two. That's a design choice, not slowness: you get the saved row back, fresh from the database. But it doubles the round trips, and on a benchmark that's mostly round trips, it doubles the time. The table keeps the number and the README explains it, because "ent is twice as slow at updates" is the wrong thing to take away.
+
+## Trap 4: the machine was busy
+
+This one's boring, and I still fell for it. Twice.
+
+A run taken while something else compiled, or while Docker pulled an image, comes out skewed, and not evenly. Whichever library's benchmarks overlapped the busy minute looks worse. The first time I threw away a whole run.
+
+The second time was rerunning everything for v0.8.0. I was doing other work in a terminal while it ran, and the write benchmarks came back with plain SQL's insert at ±37% between runs and Bun's at ±23%. Reads were fine. So the write benchmarks got run again, on an idle machine, and those are the numbers below. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(lesson learned, again, apparently)</i>
+
+The published numbers come from a prebuilt test binary with nothing else using the CPU, 10 runs per benchmark, and the median:
+
+```sh
+go test -c -o compare.test .
+./compare.test -test.run '^$' -test.bench . -test.benchmem -test.count 10 | tee new.txt
+go run golang.org/x/perf/cmd/benchstat@latest -col /lib new.txt
+```
+
+Run-to-run spread ended up within ±10%, except plain SQL and ent on `Read1000` (±12% and ±11%) and ent on `Include100` (±14%).
+
+## The results
+
+<i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>Updated Dec 12: rerun on ant v0.8.0.</i>
+
+Ryzen 5 3600, Go 1.27.3, PostgreSQL 17.11 in Docker on WSL2, from [`results.txt`](https://github.com/skudra-go/ant/blob/main/tools/compare/results.txt). ant has change tracking on, its default, with a new session per operation like a request handler would. `ant NoTracking` turns it off. Lower is better.
+
+<Tabs>
+<TabItem value="time" label="Time (µs)" default>
+
+| | ant | ant NoTracking | GORM | Bun | ent | | Plain SQL (baseline) |
+| --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
+| Read1000 | 2,194 | **1,903** | 3,383 | 2,456 | 2,439 | | 1,684 |
+| FindOne | 433 | 422 | 439 | **406** | 413 | | 405 |
+| FilteredQuery | 611 | **543** | 561 | 586 | 639 | | 581 |
+| Include100 | 2,722 | 2,405 | 3,383 | 2,459 | **2,335** | | 1,631 |
+| Insert | **426** | – | 446 | 1,230 | 453 | | 415 |
+| UpdateOneColumn | **423** | – | 442 | 472 | 433 | | 415 |
+| LoadEditSave | **891** | – | 902 | 918 | 2,055 | | 838 |
+
+</TabItem>
+<TabItem value="memory" label="Memory (KiB)">
+
+| | ant | ant NoTracking | GORM | Bun | ent | | Plain SQL (baseline) |
+| --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
+| Read1000 | 582 | **276** | 392 | 295 | 589 | | 257 |
+| FindOne | 4.0 | **3.5** | 5.7 | 6.3 | 4.9 | | 1.5 |
+| FilteredQuery | 11.7 | **8.0** | 9.7 | 9.3 | 11.9 | | 3.8 |
+| Include100 | 487 | **241** | 362 | 277 | 335 | | 257 |
+| Insert | **1.9** | – | 7.1 | 6.8 | 3.7 | | 1.3 |
+| UpdateOneColumn | **2.4** | – | 5.6 | 5.0 | 3.1 | | 0.3 |
+| LoadEditSave | **6.0** | – | 11.2 | 11.2 | 10.7 | | 1.8 |
+
+</TabItem>
+<TabItem value="allocs" label="Allocations">
+
+| | ant | ant NoTracking | GORM | Bun | ent | | Plain SQL (baseline) |
+| --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
+| Read1000 | 6,851 | **6,794** | 14,810 | 8,790 | 15,840 | | 7,772 |
+| FindOne | 68 | 52 | 89 | **41** | 126 | | 36 |
+| FilteredQuery | 147 | **115** | 219 | 124 | 305 | | 99 |
+| Include100 | 5,013 | **3,146** | 9,558 | 6,218 | 8,152 | | 4,063 |
+| Insert | **34** | – | 79 | 54 | 86 | | 23 |
+| UpdateOneColumn | 26 | – | 61 | **14** | 64 | | 8 |
+| LoadEditSave | 117 | – | 146 | **52** | 269 | | 44 |
+
+</TabItem>
+</Tabs>
+
+Bold is the best of the four libraries in each row. The same tables, with colours, are on the [benchmarks page](/reference/benchmarks).
+
+## What I take from them
+
+Small queries cost about the same everywhere. `FindOne`, `FilteredQuery`, `Insert` and the updates land within 14% of plain SQL in every library, apart from the two defaults above. The round trip is most of the number. If you're picking between these for a normal CRUD service, speed is a pretty weak reason to pick one.
+
+Change tracking is ant's biggest cost. With it on, ant still reads 1000 rows faster than GORM, Bun and ent, but it's 30% over plain SQL, and second to last on `Include100`. Keeping a copy of every loaded row costs about 15% more time and twice the memory on 1000 rows. With tracking off, ant is the fastest of the four on `Read1000`, 13% over plain SQL, and 3% behind ent on `Include100`. So for users: turn tracking off for big reads you won't save. For me: the snapshot is still worth optimising. Why it's on by default anyway is in the [zero values post](/blog/zero-values-and-change-tracking).
+
+Allocations got a lot better since the first version of this post. On the first run ant made 19,370 allocations to read 1000 rows and 118 to find one. Now it's 6,851 and 68, and on 1000 rows that's fewer than plain `database/sql` with a hand-written `Scan`. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(that one surprised me too)</i> Bun is still the leanest on single rows, 41 to find one. None of this shows up in the time with a network round trip in the way, but it does show up as GC pressure under load.
+
+The outliers are configuration and design, not speed. Bun's insert is a driver setting. ent's update is a deliberate re-read. Both are worth knowing about if you use those libraries, and neither says much about their code.
+
+## Rerun it
+
+```sh
+make db-up DATABASES=postgres   # from the ant repo root
+cd tools/compare
+go test -run '^$' -bench . -benchmem -count 10 | tee new.txt
+go run golang.org/x/perf/cmd/benchstat@latest -col /lib new.txt
+```
+
+`ANT_PG_DSN` points it at another database. If you find a setting that's unfair to any of the libraries, or a benchmark that measures the wrong thing, [open an issue](https://github.com/skudra-go/ant/issues). I'd especially like results from Linux on bare metal, where `fsync` behaves very differently from Docker on WSL2, and from anyone who knows a GORM or ent configuration I should have used.
+
+## Try ant
+
+The [Quick start](/quick-start) runs a complete program on any of the five databases ant supports, and [Why ant](/why-ant) has the full comparison with GORM, Bun, ent and sqlc.

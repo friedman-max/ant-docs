@@ -187,7 +187,7 @@ users, err = db.Users.Where(ant.Today(&Users.CreatedAt)).All(ctx)
 // SELECT ... FROM "users" WHERE (CAST("users"."created_at" AS date) = CURRENT_DATE)
 ```
 
-To compare with a time of your own, use the orderings: `ant.Gt(&Users.CreatedAt, time.Now().Add(-24*time.Hour))`. `ant.DatePart(&Users.CreatedAt, "year")` reads part of a date as an [expression](/queries/expressions), on PostgreSQL.
+To compare with a time of your own, use the orderings: `ant.Gt(&Users.CreatedAt, time.Now().Add(-24*time.Hour))`. `ant.DatePart(&Users.CreatedAt, "year")` reads part of a date as an [expression](/queries/expressions). `Today` and `DatePart` return `ant.ErrUnsupported` on SQLite and SQL Server, and `DatePart` also on MySQL and MariaDB.
 
 :::note[Run the database in UTC]
 

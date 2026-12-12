@@ -3,7 +3,7 @@ title: SaveChanges
 description: Change what you loaded, and SaveChanges writes only the differences, in one transaction.
 ---
 
-A [session](/tracking/sessions) snapshots each entity it loads. `SaveChanges` compares every tracked entity with its snapshot and writes the differences: one `UPDATE` per changed entity, with only the changed columns, plus any inserts and deletes.
+A [session](/tracking/sessions) snapshots each entity it loads. `SaveChanges` compares every tracked entity with its snapshot and writes the differences: one `UPDATE` per changed entity, with only the changed columns, plus any inserts and deletes. [Zero values, lost updates and the price of a snapshot](/blog/zero-values-and-change-tracking) measures what the snapshot costs.
 
 {/*
 ```go
@@ -173,6 +173,8 @@ if errors.Is(err, ant.ErrConcurrency) {
 	// reload and try again, or tell the caller
 }
 ```
+
+A row that a global filter hides from the context gives the same `ErrConcurrency`, since updates and deletes carry the model's filters, so a key from a request body can't reach another tenant's row. Inserts aren't filtered, and the soft delete isn't applied. See [filters apply to writes](/lifecycle/global-filters#filters-apply-to-writes).
 
 Changing a primary key on a tracked entity returns `ant.ErrKeyChanged`. Add a new entity and remove the old one.
 
