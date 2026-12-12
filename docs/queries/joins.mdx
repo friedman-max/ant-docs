@@ -5,6 +5,8 @@ description: Follow relations, or join on any condition, across up to four model
 
 A join follows a relation or any condition you give it. Conditions and ordering can use any joined model. `Select` turns each joined row into a value of your own.
 
+[Typed joins in Go without codegen](/blog/typed-joins-in-go) explains how this API came about, next to GORM, Bun and ent.
+
 ## Join through a relation
 
 `Join` follows a `*T` relation, and `JoinMany` follows a `[]T` one, giving one result per related row.

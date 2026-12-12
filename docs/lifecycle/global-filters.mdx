@@ -5,6 +5,8 @@ description: A condition added to every query of a model, built from the call's 
 
 A global filter adds a condition to every query of a model. It follows the model into joins, `Include`, `Has`, subqueries, bulk writes and the writes of `SaveChanges`. ant builds it when the query runs, so it can read values from the request's context.
 
+[The global filter that only guarded reads](/blog/global-filters-guard-writes) tells how filters came to cover writes in v0.8.0.
+
 ## Declare a filter
 
 `b.Filter` takes a name and a function from the context to a condition. This model filters by tenant and hides secret documents:

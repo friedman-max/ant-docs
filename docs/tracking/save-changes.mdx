@@ -3,7 +3,7 @@ title: SaveChanges
 description: Change what you loaded, and SaveChanges writes only the differences, in one transaction.
 ---
 
-A [session](/tracking/sessions) snapshots each entity it loads. `SaveChanges` compares every tracked entity with its snapshot and writes the differences: one `UPDATE` per changed entity, with only the changed columns, plus any inserts and deletes.
+A [session](/tracking/sessions) snapshots each entity it loads. `SaveChanges` compares every tracked entity with its snapshot and writes the differences: one `UPDATE` per changed entity, with only the changed columns, plus any inserts and deletes. [Zero values, lost updates and the price of a snapshot](/blog/zero-values-and-change-tracking) measures what the snapshot costs.
 
 {/*
 ```go

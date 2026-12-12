@@ -1,20 +1,23 @@
 ---
 slug: global-filters-guard-writes
 title: "The global filter that only guarded reads"
-description: "ant's global filters kept hidden rows out of every query, but a save by key went straight past them. What a forged ID could do in a multi-tenant app, how v0.8.0 closes it, and what a filter still doesn't reach."
+description: "ant's global filters kept hidden rows out of every query, but a save by key went straight past them. What a forged ID could do in a multi-tenant Go app, how ant v0.8.0 closes it, and what a filter still doesn't reach."
 authors: [borderss]
 tags: [go, orm, design, release]
 image: /img/blog/global-filters.png
-keywords: [go orm, global query filter, query filters, multi-tenancy, row level security, golang, forged id, idor]
+keywords: [go orm, global query filter, query filters, multi-tenancy golang, row level security, saas go, forged id, idor, ef core query filters]
 ---
 
-A global filter is a condition you write once on a model, and ant adds it to every query of that model: joins, `Include`, `Has`, subqueries, the lot. Soft deletes work this way (`deleted_at IS NULL` on everything), and you can add your own with `b.Filter`. EF Core has the same idea under the name [global query filters](https://learn.microsoft.com/en-us/ef/core/querying/filters).
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
-The most common custom one is multi-tenancy. If you run a SaaS on one database, every table has a `tenant_id` and every query needs `WHERE tenant_id = ?`. Forget it once and a customer sees another customer's invoices, so you put it in a filter and stop thinking about it.
+A global filter is a condition you write once on a model, and ant puts it on every query of that model. Joins, `Include`, `Has`, subqueries, all of it. Soft deletes are one (`deleted_at IS NULL` everywhere) and you can add your own with `b.Filter`. If you've used EF Core, it's their [global query filters](https://learn.microsoft.com/en-us/ef/core/querying/filters), same idea.
 
-The docs said filters cover reads and writes. The reads, yes. A bunch of the writes, no. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(yes, that's the bad kind of bug)</i>
+The one people actually write is multi-tenancy. One database, a `tenant_id` on every table, and every query needs `WHERE tenant_id = ?`. Miss it once and a customer is looking at someone else's invoices. So you put it in a filter and stop thinking about it.
 
-This post is about how that happened, what it let a forged ID do, and what [v0.8.0](https://github.com/skudra-go/ant/releases/tag/v0.8.0) changed. Tenancy is the example throughout, since it's where the hole hurts most, but the fix applies to every filter.
+The docs said the filter covers reads and writes. Reads, yes. A bunch of the writes, no. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(yeah... the bad kind of bug)</i>
+
+This is how that happened, what it let a forged ID do, and what changed in [v0.8.0](https://github.com/skudra-go/ant/releases/tag/v0.8.0). Tenancy is the example the whole way through, because that's where it hurts, but the fix is for every filter.
 
 {/* truncate */}
 
@@ -48,7 +51,7 @@ var session *AppDB
 
 ## The filter
 
-This is the filter from the [multi-tenancy recipe](/recipes/multi-tenancy). It reads the tenant from the request's context, and fails closed when there isn't one:
+This is the one from the [multi-tenancy recipe](/recipes/multi-tenancy). It reads the tenant from the request's context, and when there isn't one it fails instead of returning everything:
 
 ```go
 func (Bill) Configure(b *ant.ModelBuilder[Bill]) {
@@ -63,19 +66,19 @@ func (Bill) Configure(b *ant.ModelBuilder[Bill]) {
 }
 ```
 
-Every read gets it:
+And reads get it:
 
 ```go
 bill, err := db.Bills.Find(ctx, billID)
 // SELECT ... FROM "bills" WHERE "bills"."id" = $1 AND "bills"."tenant_id" = $2 LIMIT $3
-// another tenant's id: ant: not found
+// someone else's id: ant: not found
 ```
 
-So far so good. `DeleteByID`, `Reload` and bulk `Update` and `Delete` carried it too.
+So far so good. `DeleteByID`, `Reload` and the bulk `Update` and `Delete` had it too.
 
-## The handler that went around it
+## The handler that walked around it
 
-Here's a handler you'd write in any web service. Decode the body, attach it, save it:
+Now a handler you'd write in pretty much any web service. Decode the body, attach it, save:
 
 ```go
 // PUT /bills/{id}, tenant 8 is signed in
@@ -88,39 +91,46 @@ if err := ant.Attach(ctx, session, body); err != nil {
 err = session.SaveChanges(ctx)
 ```
 
-Before v0.8.0 that sent:
+Before v0.8.0 that sent this:
 
 ```sql
 UPDATE "bills" SET "total" = $1 WHERE "bills"."id" = $2
 ```
 
-No tenant. `SaveChanges` writes by key, and the key came from the request body. So if tenant 8 put tenant 7's bill ID in the body, tenant 7's bill got updated, and the handler returned `nil`. `ant.Remove` with a key did the same for deletes.
+No tenant. `SaveChanges` writes by key, and the key came from the request body. Tenant 8 puts tenant 7's bill ID in the body, tenant 7's bill gets updated, and the handler returns `nil` like nothing happened. `ant.Remove` with a key did the same thing for deletes. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(how `SaveChanges` decides what to write is in the [change tracking post](/blog/zero-values-and-change-tracking))</i>
 
-It turned up in an audit before this release ([#397](https://github.com/skudra-go/ant/issues/397)), from code written the way the recipe said to write it. Which is the worst way to find it, because the docs were promising the opposite.
+It came up in an audit before this release ([#397](https://github.com/skudra-go/ant/issues/397)), from code written exactly the way the recipe told you to write it. Which is about the worst way to find it, since the docs were promising the opposite...
 
-Two more holes came with it:
+It also wasn't alone. An upsert on a column that's unique across all tenants, like an invoice number, would happily run `ON CONFLICT ("number") DO UPDATE SET "tenant_id" = "excluded"."tenant_id"` on another tenant's row. The row didn't leak, it _moved_. Tenant 7 loses a bill, tenant 8 gets one for free.
 
-- **Upsert moved rows between tenants.** With a column unique across all tenants, say an invoice number, tenant 8's `Upsert` on a number tenant 7 already had ran `ON CONFLICT ("number") DO UPDATE SET "tenant_id" = "excluded"."tenant_id", ...`. The row didn't leak, it _moved_. Tenant 7 lost a bill and tenant 8 gained one.
-- **`InsertMany` skipped the stamp.** The recipe sets the tenant column in a `BeforeInsert` hook. `InsertMany` runs no hooks (that one is documented), so rows went in with `tenant_id` 0 and no error.
+And `InsertMany` skips hooks (that part is documented), so the recipe's `BeforeInsert` that stamps the tenant never ran. Rows went in with `tenant_id` 0 and no error.
 
 ## What v0.8.0 does
 
-Writes by key now carry the model's filters ([#499](https://github.com/skudra-go/ant/pull/499)). The same handler sends:
+Writes by key now carry the model's filters ([#499](https://github.com/skudra-go/ant/pull/499)). Same handler, same forged ID:
+
+<Tabs>
+<TabItem value="before" label="Before v0.8.0">
+
+```sql
+UPDATE "bills" SET "total" = $1 WHERE "bills"."id" = $2
+-- 1 row updated, err == nil, tenant 7's bill now says 0
+```
+
+</TabItem>
+<TabItem value="after" label="v0.8.0" default>
 
 ```sql
 UPDATE "bills" SET "total" = $1 WHERE "bills"."id" = $2 AND "bills"."tenant_id" = $3
+-- 0 rows, errors.Is(err, ant.ErrConcurrency), tenant 7's bill untouched
 ```
 
-and a forged ID matches nothing.
+</TabItem>
+</Tabs>
 
-```go
-err = session.SaveChanges(ctx)
-// errors.Is(err, ant.ErrConcurrency), and tenant 7's row is untouched
-```
+Why `ErrConcurrency` and not `ErrNotFound`? `SaveChanges` already returns `ErrConcurrency` when the row was deleted or changed under you, and a row the filter hides looks exactly the same as a row that's gone. Same error for both means the response can't tell a client "that ID exists, just not for you". <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(map it to a 404 and nobody learns anything)</i>
 
-Why that error and not `ErrNotFound`? `SaveChanges` already returns `ErrConcurrency` when the row was deleted or changed under you, and a row the filter hides looks exactly like a row that's gone. Returning the same error for both means the response doesn't tell a client "that ID exists, just not for you". <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(map it to a 404 in your handler and nobody learns anything)</i>
-
-The upsert's conflict update gets the filter as its `WHERE`:
+The upsert gets the filter as the `WHERE` on its conflict update:
 
 ```go
 wrote, err := db.Bills.Upsert(
@@ -131,32 +141,43 @@ wrote, err := db.Bills.Upsert(
 // INSERT INTO "bills" ("tenant_id", "number", "total") VALUES ($1, $2, $3)
 // ON CONFLICT ("number") DO UPDATE SET "tenant_id" = "excluded"."tenant_id", "total" = "excluded"."total"
 // WHERE "bills"."tenant_id" = $4 RETURNING ...
-// wrote == false, err == nil: tenant 7's row stays with tenant 7
+// wrote == false, err == nil: the bill stays with tenant 7
 ```
 
-`InsertMany` with `WithConflict` gets the same treatment. I ran all of the above on SQLite against v0.8.0 while writing this, the SQL in the comments is what ant sent (with PostgreSQL's `$n` placeholders).
+`InsertMany` with `WithConflict` gets the same. I ran all of this against v0.8.0 on SQLite while writing the post, the SQL in the comments is what ant sent (with PostgreSQL's `$n` placeholders swapped in).
 
-[#444](https://github.com/skudra-go/ant/pull/444) by @jay23606 did the same thing a release earlier for models that share a table by a discriminator, which made #499 mostly a matter of following that path for every filter.
+Here's every write and what it does now:
 
-## What changed for code that worked
+| Write | Filter applied | Hidden row gives |
+| --- | :---: | --- |
+| `SaveChanges` update | ✓ | `ErrConcurrency` |
+| `SaveChanges` delete (`Remove`) | ✓ | `ErrConcurrency` |
+| `Upsert`, `InsertMany` + `WithConflict` | ✓ on the conflict update | nothing written, `Upsert` returns `false` |
+| `DeleteByID`, `Reload`, bulk `Update` / `Delete` | ✓ (already did) | `ErrNotFound` or 0 rows |
+| `Insert`, `InsertMany` | no | n/a, set the column yourself |
+| `Raw` | no | n/a |
 
-If you have a background job that saves through a context with no tenant set, it used to work by accident. Now `SaveChanges` fails the way a query would, with whatever your filter returns (`ErrNoTenant` above). For writes that really should cross tenants, use a bulk `Update` with `IgnoreFilters`, so it's visible in the code.
+[#444](https://github.com/skudra-go/ant/pull/444) by @jay23606 did the same a bit earlier for models that share a table through a discriminator, so most of #499 was following the path that PR already made, for every filter.
 
-The soft delete filter is the one exception. It isn't applied to these writes, so saving an entity you loaded `WithDeleted` still works.
+## What changes if your code worked before
 
-## What still isn't filtered
+If a background job saves through a context with no tenant set, that used to work by accident. Now `SaveChanges` fails the same way a query would, with whatever your filter returns (`ErrNoTenant` up there). For writes that really should cross tenants, use a bulk `Update` with `IgnoreFilters`, so it's right there in the code where someone will see it.
 
-Honest list:
+The soft delete filter is the one exception, it isn't put on these writes. Saving an entity you loaded `WithDeleted` still works.
 
-- **Inserts.** A filter is a `WHERE`, and an `INSERT` has nothing to put it on. Set the tenant column yourself, in `BeforeInsert` for single inserts and by hand on each row for `InsertMany`, which still runs no hooks.
-- **Raw SQL.** `ant.Raw` sends what you wrote.
-- **The database itself.** All of this lives in the application. If you want the database to enforce it no matter what client connects, PostgreSQL's row level security does that, and you can keep ant's filter on top of it.
+## What a filter still doesn't reach
 
-For comparison, EF Core (where I borrowed a lot of ant's tracking ideas from) describes its global query filters as applying "whenever the entity type is queried", and its [filters page](https://learn.microsoft.com/en-us/ef/core/querying/filters) doesn't say anything about `SaveChanges`. So I don't think ant was alone in drawing the line at reads, but a filter that hides a row from `Find` and still lets you overwrite it by key isn't much of a filter.
+Inserts. A filter is a `WHERE`, and an `INSERT` doesn't have anything to put it on. Set the tenant column yourself, in `BeforeInsert` for single inserts, and by hand on every row for `InsertMany` since it still runs no hooks.
 
-## The other door: values in error text
+`ant.Raw` sends exactly what you wrote, filters don't touch it.
 
-v0.8.0 closed one more leak, this one by @lx3133584 ([#490](https://github.com/skudra-go/ant/pull/490)). `.Sensitive()` kept a column's values out of ant's logs, but the database quotes values back in its own errors. MySQL says `Duplicate entry 'ana@example.com' for key ...`, and the logger and the tracer copied that as is.
+And all of this lives in your application. If you want the database itself to enforce it, whatever client connects, PostgreSQL's row level security does that, and you can keep ant's filter on top of it.
+
+For what it's worth, EF Core (where a lot of ant's tracking ideas came from) describes its query filters as applying "whenever the entity type is queried", and its [filters page](https://learn.microsoft.com/en-us/ef/core/querying/filters) doesn't say anything about `SaveChanges`. So I don't think ant was the only one drawing the line at reads. But a filter that hides a row from `Find` and then lets you overwrite that same row by key isn't much of a filter.
+
+## The other leak: values in error text
+
+v0.8.0 closed one more, this one from @lx3133584 ([#490](https://github.com/skudra-go/ant/pull/490)). `.Sensitive()` kept a column's values out of ant's logs, but the database quotes values back in its own errors. MySQL will happily say `Duplicate entry 'ana@example.com' for key ...`, and the logger and the tracer copied that straight through.
 
 Now they record a description without values:
 
@@ -164,16 +185,18 @@ Now they record a description without values:
 level=ERROR msg="ant: statement failed" error="database error: SQLSTATE 23505 (conflict)" ...
 ```
 
-`ant.SafeErrorText(err)` gives you that text for your own logs, and `ant.LogValues()` or `otel.WithErrorValues()` bring the full text back for a backend you trust. The error your code gets is unchanged, so `errors.Is` and `ant.KindOf` work as before.
+`ant.SafeErrorText(err)` gives you that same text for your own logs. `ant.LogValues()` or `otel.WithErrorValues()` bring the full text back, for a log backend you trust. The error your code gets is unchanged, `errors.Is` and `ant.KindOf` work like before.
 
 ## Try ant
 
-[Global filters](/lifecycle/global-filters) lists every query and write a filter reaches, and the [multi-tenancy recipe](/recipes/multi-tenancy) has a full setup built on one. The [Quick start](/quick-start) runs a complete program on SQLite with no server.
+[Global filters](/lifecycle/global-filters) lists every query and write a filter reaches, and the [multi-tenancy recipe](/recipes/multi-tenancy) has a full setup built on one. The [Quick start](/quick-start) runs a complete program on any of the five databases.
 
 The code is on [GitHub](https://github.com/skudra-go/ant), and the [v0.8.0 release notes](https://github.com/skudra-go/ant/releases/tag/v0.8.0) have the rest of the release.
 
 ## What I'd like to hear
 
-What do you use global filters for, besides soft deletes and tenants? And if you run multi-tenant Go services: where do you enforce the tenant? In the ORM, in a repository layer, with row level security, or all three? Would you want ant to refuse an insert whose tenant column doesn't match the filter, or does that not belong in an ORM?
+What do you use global filters for, besides soft deletes and tenants?
 
-And if you find another write that goes around a filter, please open an issue. That's exactly the kind of bug I'd rather hear about from you than from your customers.
+And if you run multi-tenant Go services, where do you enforce the tenant? The ORM, a repository layer, row level security, all three? Would you want ant to refuse an insert whose tenant column doesn't match the filter, or does that not belong in an ORM?
+
+If you find another write that walks around a filter, please open an issue. I'd much rather hear about it from you than from your customers.

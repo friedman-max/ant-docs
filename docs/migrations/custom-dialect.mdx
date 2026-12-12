@@ -144,25 +144,84 @@ CREATE TABLE `people` (
 
 A table that SQLite rebuilds is made by the `DDL` you put in, since the parts reach each other through the dialect.
 
-## Add a database
+## Add a database {#add-a-database}
 
-A `dialect.Dialect` that has migrations returns its parts from a `Migrations()` method. `schema.Of` finds it, and so do `ant.Open`, `SchemaOf` and `migrate.Main`. It returns a new `*schema.Dialect` on each call, which a caller may change:
+A database is two things to ant. A `dialect.Dialect` writes queries: it names the driver, quotes names, writes placeholders and renders each statement. A `Migrations()` method on it returns the `*schema.Dialect` above, for `diff`, `up` and the rest. `ant.Open`, `SchemaOf`, `migrate.Main` and `schema.Of` all find it there.
+
+Most databases are close to one ant ships. This one speaks PostgreSQL's SQL and wire protocol, so it uses pgx, but it has no `MERGE` and no lateral joins:
 
 ```go
-type Mine struct {
-	dialect.Dialect
+// Compat is a database that speaks PostgreSQL, without MERGE or lateral joins.
+type Compat struct{}
+
+// spot-start
+var compatSyntax = func() dialect.Syntax {
+	s := *dialect.SyntaxOf(postgres.Dialect)
+	s.Missing = append(slices.Clone(s.Missing), dialect.Merge, dialect.LateralJoin)
+
+	return s
+}()
+// spot-end
+
+func (Compat) Name() string              { return "compat" }
+func (Compat) DriverName() string        { return "pgx" }
+func (Compat) Placeholder(n int) string  { return postgres.Dialect.Placeholder(n) }
+func (Compat) Quote(ident string) string { return postgres.Dialect.Quote(ident) }
+func (Compat) SupportsReturning() bool   { return true }
+func (Compat) Syntax() *dialect.Syntax   { return &compatSyntax }
+
+// Render goes through dialect.Render with Compat itself, so it reads Compat's
+// Syntax and not PostgreSQL's.
+func (c Compat) Render(stmt qb.Statement) (string, []any, error) {
+	return dialect.Render(c, stmt)
 }
 
-func (Mine) Migrations() *schema.Dialect {
-	return &schema.Dialect{
-		Name: "mine",
-		// Names, Types, DDL, Inspector and Runner: your own values, or the
-		// built-in ones from schema.Of for the parts that are the same.
+// spot-start
+func (Compat) Migrations() *schema.Dialect {
+	m, err := schema.Of(postgres.Dialect)
+	if err != nil {
+		panic(err)
 	}
+
+	m.Name = "compat"
+
+	return m
+}
+// spot-end
+```
+
+`dialect.Render` writes PostgreSQL's SQL, and `dialect.Syntax` lists where a database differs: what it lacks, and how it spells paging, upserts, `RETURNING`, booleans and the rest. Copying PostgreSQL's and adding to `Missing` is enough here. A query that needs a missing feature now fails before it reaches the database:
+
+```go
+db, err := ant.Open[AppDB](ctx, Compat{}, dsn)
+if err != nil {
+	return err
+}
+
+newest := db.Posts.Where(ant.EqCol(&Posts.UserID, &Users.ID)).OrderByDesc(&Posts.ID).Limit(2)
+
+_, err = ant.JoinLateral(db.Users.Query(), newest).
+	Select(func(u *User, p *Post) string { return p.Title }).
+	All(ctx)
+// errors.Is(err, ant.ErrUnsupported)
+// ant: not supported by this database: lateral joins on compat
+```
+
+Migrations use the same dialect:
+
+```go title="cmd/migrate/main.go"
+func main() {
+	migrate.Main[AppDB](Compat{})
 }
 ```
 
-`Name` is recorded in the snapshot, and `diff` refuses a snapshot written for another database. A project that runs on several sets `migrate.Config.PerDialect`, which keeps each database's files in a folder of its own. Start from the dialect closest to yours, and replace what differs: a database that speaks PostgreSQL's SQL but names things its own way needs little.
+A few things follow from the name:
+
+- `Name` is recorded in the snapshot, and `diff` refuses a snapshot written for another database. A project that runs on several sets `migrate.Config.PerDialect`, which keeps each database's files in a folder of its own.
+- Types that choose their own column, such as `ant.JSON` (`jsonb` on PostgreSQL) and `ant.Gob`, read the name. Under a new name they get their fallback, `text` and `blob`. If yours should keep PostgreSQL's, map them in your `Types`, as `Money` is mapped above.
+- `Migrations()` returns a new value on each call, which a caller may change.
+
+A database further from the built-in ones needs more of its own: a `Quote` and `Placeholder` in its style, the `Syntax` flags that describe it, and the parts of `schema.Dialect` that differ. Start from the dialect closest to yours, replace what differs, and run the kit below until it passes.
 
 ## Check it on a live database
 

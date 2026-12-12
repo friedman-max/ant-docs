@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: A small Go program that saves a user with posts, queries them, and updates a row, on SQLite with nothing to install or on PostgreSQL in Docker.
+description: A small Go program that saves a user with posts, queries them and updates a row, on SQLite, PostgreSQL, MySQL, MariaDB or SQL Server.
 ---
 
 import Tabs from '@theme/Tabs';
@@ -9,7 +9,7 @@ import {StarBox} from '@site/src/components/StarOnGitHub';
 
 A small program that saves a user with two posts, loads them back and updates one column. You need Go 1.27 or later.
 
-SQLite needs nothing but Go. PostgreSQL needs Docker, and it has every feature ant offers, where the others [lack a few](/reference/databases). The two versions differ only in how they connect.
+Pick your database. SQLite needs nothing but Go, and the other four run in Docker. The five versions differ only in the driver they import and how they connect. [Databases](/reference/databases) lists what each one lacks.
 
 ## Set up
 
@@ -45,6 +45,55 @@ go get github.com/skudra-go/ant github.com/jackc/pgx/v5/stdlib
 docker run -d --name hello-db -p 127.0.0.1:5432:5432 \
   -e POSTGRES_PASSWORD=hello postgres:17
 ```
+
+</TabItem>
+<TabItem value="mysql" label="MySQL">
+
+```bash
+mkdir hello && cd hello
+go mod init example.com/hello
+go get github.com/skudra-go/ant github.com/go-sql-driver/mysql
+```
+
+```bash
+docker run -d --name hello-db -p 127.0.0.1:3306:3306 \
+  -e MYSQL_ROOT_PASSWORD=hello -e MYSQL_DATABASE=hello mysql:8.4
+```
+
+The server takes a few seconds to start. If the first run can't connect, wait a moment and run it again.
+
+</TabItem>
+<TabItem value="mariadb" label="MariaDB">
+
+```bash
+mkdir hello && cd hello
+go mod init example.com/hello
+go get github.com/skudra-go/ant github.com/go-sql-driver/mysql
+```
+
+```bash
+docker run -d --name hello-db -p 127.0.0.1:3306:3306 \
+  -e MARIADB_ROOT_PASSWORD=hello -e MARIADB_DATABASE=hello mariadb:11.8
+```
+
+The server takes a few seconds to start. If the first run can't connect, wait a moment and run it again.
+
+</TabItem>
+<TabItem value="sqlserver" label="SQL Server">
+
+```bash
+mkdir hello && cd hello
+go mod init example.com/hello
+go get github.com/skudra-go/ant github.com/microsoft/go-mssqldb
+```
+
+```bash
+docker run -d --name hello-db -p 127.0.0.1:1433:1433 \
+  -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Hello-ant-1' \
+  mcr.microsoft.com/mssql/server:2022-latest
+```
+
+SQL Server takes about half a minute to start. Run the program once `docker logs hello-db` says `SQL Server is now ready for client connections`.
 
 </TabItem>
 </Tabs>
@@ -213,7 +262,8 @@ var Users = ant.Fields[User]()
 
 func main() {
 	ctx := context.Background()
-	dsn := "postgres://postgres:hello@127.0.0.1:5432/postgres"
+
+	const dsn = "postgres://postgres:hello@127.0.0.1:5432/postgres"
 
 	// spot-next-line
 	db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn)
@@ -236,12 +286,16 @@ func main() {
 
 	// Insert Alice and her posts on the first run, and find her on later ones.
 	// spot-start
-	alice, created, err := session.Users.FirstOrCreate(ctx, &User{
-		Name:  "Alice",
-		Email: "alice@example.com",
-		Age:   30,
-		Posts: []Post{{Title: "Hello"}, {Title: "Second post"}},
-	}, ant.Eq(&Users.Email, "alice@example.com"))
+	alice, created, err := session.Users.FirstOrCreate(
+		ctx,
+		&User{
+			Name:  "Alice",
+			Email: "alice@example.com",
+			Age:   30,
+			Posts: []Post{{Title: "Hello"}, {Title: "Second post"}},
+		},
+		ant.Eq(&Users.Email, "alice@example.com"),
+	)
 	// spot-end
 	if err != nil {
 		log.Fatal(err)
@@ -251,11 +305,11 @@ func main() {
 		fmt.Println("Created", alice.Name)
 	}
 
-	// Load every adult with their posts.
+	// Load every adult with their posts. ant.Gte(&Users.Age, "18") wouldn't compile.
 	// spot-start
 	adults, err := session.Users.
 		Where(ant.Gte(&Users.Age, 18)).
-		Include(&Users.Posts).
+		Include(&Users.Posts). // one query for every user's posts
 		OrderBy(&Users.Name).
 		All(ctx)
 		// spot-end
@@ -267,7 +321,357 @@ func main() {
 		fmt.Printf("%s is %d and has %d posts\n", u.Name, u.Age, len(u.Posts))
 	}
 
-	// Change a loaded user and save.
+	// Change a loaded user and save. Only the age column is written.
+	// spot-start
+	adults[0].Age++
+
+	err = session.SaveChanges(ctx)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Happy birthday,", adults[0].Name)
+}
+```
+
+</TabItem>
+<TabItem value="mysql" label="MySQL">
+
+```go title="main.go"
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/mysql"
+)
+
+// spot-start
+type User struct {
+	ant.Base // ID, CreatedAt, UpdatedAt
+	Name     string
+	Email    string `ant:"unique"`
+	Age      int
+	Posts    []Post // found through Post.UserID
+}
+
+type Post struct {
+	ant.Base
+	UserID int64
+	Title  string
+}
+
+type AppDB struct {
+	ant.Context
+	Users ant.Table[User]
+	Posts ant.Table[Post]
+}
+
+var Users = ant.Fields[User]()
+// spot-end
+
+func main() {
+	ctx := context.Background()
+
+	// parseTime reads DATETIME columns as time.Time. Leave loc out, so times are UTC.
+	const dsn = "root:hello@tcp(127.0.0.1:3306)/hello?parseTime=true"
+
+	// spot-next-line
+	db, err := ant.Open[AppDB](ctx, mysql.Dialect, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	defer db.Close()
+
+	// Creates the tables if they're missing. Real projects use migrations.
+	// spot-next-line
+	if err := db.EnsureCreated(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	// A session is one unit of work: it remembers what it loads, so a changed
+	// entity can be saved. The context from Open is shared and does not track.
+	// spot-next-line
+	session := ant.Session(db)
+
+	// Insert Alice and her posts on the first run, and find her on later ones.
+	// spot-start
+	alice, created, err := session.Users.FirstOrCreate(
+		ctx,
+		&User{
+			Name:  "Alice",
+			Email: "alice@example.com",
+			Age:   30,
+			Posts: []Post{{Title: "Hello"}, {Title: "Second post"}},
+		},
+		ant.Eq(&Users.Email, "alice@example.com"),
+	)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if created {
+		fmt.Println("Created", alice.Name)
+	}
+
+	// Load every adult with their posts. ant.Gte(&Users.Age, "18") wouldn't compile.
+	// spot-start
+	adults, err := session.Users.
+		Where(ant.Gte(&Users.Age, 18)).
+		Include(&Users.Posts). // one query for every user's posts
+		OrderBy(&Users.Name).
+		All(ctx)
+		// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	for _, u := range adults {
+		fmt.Printf("%s is %d and has %d posts\n", u.Name, u.Age, len(u.Posts))
+	}
+
+	// Change a loaded user and save. Only the age column is written.
+	// spot-start
+	adults[0].Age++
+
+	err = session.SaveChanges(ctx)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Happy birthday,", adults[0].Name)
+}
+```
+
+</TabItem>
+<TabItem value="mariadb" label="MariaDB">
+
+```go title="main.go"
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/mysql"
+)
+
+// spot-start
+type User struct {
+	ant.Base // ID, CreatedAt, UpdatedAt
+	Name     string
+	Email    string `ant:"unique"`
+	Age      int
+	Posts    []Post // found through Post.UserID
+}
+
+type Post struct {
+	ant.Base
+	UserID int64
+	Title  string
+}
+
+type AppDB struct {
+	ant.Context
+	Users ant.Table[User]
+	Posts ant.Table[Post]
+}
+
+var Users = ant.Fields[User]()
+// spot-end
+
+func main() {
+	ctx := context.Background()
+
+	// parseTime reads DATETIME columns as time.Time. Leave loc out, so times are UTC.
+	const dsn = "root:hello@tcp(127.0.0.1:3306)/hello?parseTime=true"
+
+	// spot-next-line
+	db, err := ant.Open[AppDB](ctx, mysql.MariaDB, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	defer db.Close()
+
+	// Creates the tables if they're missing. Real projects use migrations.
+	// spot-next-line
+	if err := db.EnsureCreated(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	// A session is one unit of work: it remembers what it loads, so a changed
+	// entity can be saved. The context from Open is shared and does not track.
+	// spot-next-line
+	session := ant.Session(db)
+
+	// Insert Alice and her posts on the first run, and find her on later ones.
+	// spot-start
+	alice, created, err := session.Users.FirstOrCreate(
+		ctx,
+		&User{
+			Name:  "Alice",
+			Email: "alice@example.com",
+			Age:   30,
+			Posts: []Post{{Title: "Hello"}, {Title: "Second post"}},
+		},
+		ant.Eq(&Users.Email, "alice@example.com"),
+	)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if created {
+		fmt.Println("Created", alice.Name)
+	}
+
+	// Load every adult with their posts. ant.Gte(&Users.Age, "18") wouldn't compile.
+	// spot-start
+	adults, err := session.Users.
+		Where(ant.Gte(&Users.Age, 18)).
+		Include(&Users.Posts). // one query for every user's posts
+		OrderBy(&Users.Name).
+		All(ctx)
+		// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	for _, u := range adults {
+		fmt.Printf("%s is %d and has %d posts\n", u.Name, u.Age, len(u.Posts))
+	}
+
+	// Change a loaded user and save. Only the age column is written.
+	// spot-start
+	adults[0].Age++
+
+	err = session.SaveChanges(ctx)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("Happy birthday,", adults[0].Name)
+}
+```
+
+</TabItem>
+<TabItem value="sqlserver" label="SQL Server">
+
+```go title="main.go"
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	_ "github.com/microsoft/go-mssqldb"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/sqlserver"
+)
+
+// spot-start
+type User struct {
+	ant.Base // ID, CreatedAt, UpdatedAt
+	Name     string
+	Email    string `ant:"unique"`
+	Age      int
+	Posts    []Post // found through Post.UserID
+}
+
+type Post struct {
+	ant.Base
+	UserID int64
+	Title  string
+}
+
+type AppDB struct {
+	ant.Context
+	Users ant.Table[User]
+	Posts ant.Table[Post]
+}
+
+var Users = ant.Fields[User]()
+// spot-end
+
+func main() {
+	ctx := context.Background()
+
+	const dsn = "sqlserver://sa:Hello-ant-1@127.0.0.1:1433?database=master"
+
+	// spot-next-line
+	db, err := ant.Open[AppDB](ctx, sqlserver.Dialect, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	defer db.Close()
+
+	// Creates the tables if they're missing. Real projects use migrations.
+	// spot-next-line
+	if err := db.EnsureCreated(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	// A session is one unit of work: it remembers what it loads, so a changed
+	// entity can be saved. The context from Open is shared and does not track.
+	// spot-next-line
+	session := ant.Session(db)
+
+	// Insert Alice and her posts on the first run, and find her on later ones.
+	// spot-start
+	alice, created, err := session.Users.FirstOrCreate(
+		ctx,
+		&User{
+			Name:  "Alice",
+			Email: "alice@example.com",
+			Age:   30,
+			Posts: []Post{{Title: "Hello"}, {Title: "Second post"}},
+		},
+		ant.Eq(&Users.Email, "alice@example.com"),
+	)
+	// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if created {
+		fmt.Println("Created", alice.Name)
+	}
+
+	// Load every adult with their posts. ant.Gte(&Users.Age, "18") wouldn't compile.
+	// spot-start
+	adults, err := session.Users.
+		Where(ant.Gte(&Users.Age, 18)).
+		Include(&Users.Posts). // one query for every user's posts
+		OrderBy(&Users.Name).
+		All(ctx)
+		// spot-end
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	for _, u := range adults {
+		fmt.Printf("%s is %d and has %d posts\n", u.Name, u.Age, len(u.Posts))
+	}
+
+	// Change a loaded user and save. Only the age column is written.
 	// spot-start
 	adults[0].Age++
 
@@ -324,6 +728,44 @@ docker exec hello-db psql -U postgres -c 'SELECT id, name, age FROM users'
  id | name  | age
 ----+-------+-----
   1 | Alice |  32
+```
+
+</TabItem>
+<TabItem value="mysql" label="MySQL">
+
+```bash
+docker exec hello-db mysql -uroot -phello hello -e 'SELECT id, name, age FROM users'
+```
+
+```text
+id	name	age
+1	Alice	32
+```
+
+</TabItem>
+<TabItem value="mariadb" label="MariaDB">
+
+```bash
+docker exec hello-db mariadb -uroot -phello hello -e 'SELECT id, name, age FROM users'
+```
+
+```text
+id	name	age
+1	Alice	32
+```
+
+</TabItem>
+<TabItem value="sqlserver" label="SQL Server">
+
+```bash
+docker exec hello-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Hello-ant-1' -C -W \
+  -Q 'SELECT id, name, age FROM users'
+```
+
+```text
+id name age
+-- ---- ---
+1 Alice 32
 ```
 
 </TabItem>
@@ -411,6 +853,127 @@ UPDATE "users" SET "age" = $1, "updated_at" = $2 WHERE "users"."id" = $3
 ```
 
 </TabItem>
+<TabItem value="mysql" label="MySQL">
+
+**`EnsureCreated`** created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
+
+```sql
+CREATE TABLE `users` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `created_at` datetime(6) NOT NULL,
+    `updated_at` datetime(6) NOT NULL,
+    `name` varchar(255) NOT NULL,
+    `email` varchar(255) NOT NULL,
+    `age` bigint NOT NULL,
+    PRIMARY KEY (`id`),
+    CONSTRAINT `users_email_key` UNIQUE KEY `users_email_key` (`email`)
+)
+-- and `posts`, an index on `posts`.`user_id`, and its foreign key
+```
+
+**`FirstOrCreate`** found no user with that email on the first run. It inserted Alice, then each post with her new key as `user_id`. MySQL has no `RETURNING`, so ant inserts one row at a time and reads each key from the driver:
+
+```sql
+SELECT ... FROM `users` WHERE `users`.`email` = ? LIMIT ?
+INSERT INTO `users` (`created_at`, `updated_at`, `name`, `email`, `age`) VALUES (?, ?, ?, ?, ?)
+INSERT INTO `posts` (`created_at`, `updated_at`, `user_id`, `title`) VALUES (?, ?, ?, ?)
+INSERT INTO `posts` (`created_at`, `updated_at`, `user_id`, `title`) VALUES (?, ?, ?, ?)
+```
+
+**`Include`** loaded every user's posts in one query:
+
+```sql
+SELECT ... FROM `users` WHERE `users`.`age` >= ? ORDER BY `users`.`name`
+SELECT ... FROM `posts` WHERE `posts`.`user_id` IN (?)
+```
+
+**`SaveChanges`** compared Alice with the copy the session kept at load time. It wrote only `age` and the timestamp:
+
+```sql
+UPDATE `users` SET `age` = ?, `updated_at` = ? WHERE `users`.`id` = ?
+```
+
+</TabItem>
+<TabItem value="mariadb" label="MariaDB">
+
+**`EnsureCreated`** created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
+
+```sql
+CREATE TABLE `users` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `created_at` datetime(6) NOT NULL,
+    `updated_at` datetime(6) NOT NULL,
+    `name` varchar(255) NOT NULL,
+    `email` varchar(255) NOT NULL,
+    `age` bigint NOT NULL,
+    PRIMARY KEY (`id`),
+    CONSTRAINT `users_email_key` UNIQUE KEY `users_email_key` (`email`)
+)
+-- and `posts`, an index on `posts`.`user_id`, and its foreign key
+```
+
+**`FirstOrCreate`** found no user with that email on the first run. It inserted Alice, then both posts in one statement with her new key as `user_id`. MariaDB has `RETURNING`, which MySQL doesn't:
+
+```sql
+SELECT ... FROM `users` WHERE `users`.`email` = ? LIMIT ?
+INSERT INTO `users` (`created_at`, `updated_at`, `name`, `email`, `age`) VALUES (?, ?, ?, ?, ?) RETURNING `id`
+INSERT INTO `posts` (`created_at`, `updated_at`, `user_id`, `title`) VALUES (?, ?, ?, ?), (?, ?, ?, ?) RETURNING `id`
+```
+
+**`Include`** loaded every user's posts in one query:
+
+```sql
+SELECT ... FROM `users` WHERE `users`.`age` >= ? ORDER BY `users`.`name`
+SELECT ... FROM `posts` WHERE `posts`.`user_id` IN (?)
+```
+
+**`SaveChanges`** compared Alice with the copy the session kept at load time. It wrote only `age` and the timestamp:
+
+```sql
+UPDATE `users` SET `age` = ?, `updated_at` = ? WHERE `users`.`id` = ?
+```
+
+</TabItem>
+<TabItem value="sqlserver" label="SQL Server">
+
+**`EnsureCreated`** created the missing tables from the structs. On later runs it does nothing. It's for tests and prototypes, so use [migrations](/migrations/overview) for a real schema.
+
+```sql
+CREATE TABLE [users] (
+    [id] bigint IDENTITY(1,1) NOT NULL,
+    [created_at] datetime2 NOT NULL,
+    [updated_at] datetime2 NOT NULL,
+    [name] nvarchar(255) NOT NULL,
+    [email] nvarchar(255) NOT NULL,
+    [age] bigint NOT NULL,
+    CONSTRAINT [users_pkey] PRIMARY KEY ([id]),
+    CONSTRAINT [users_email_key] UNIQUE ([email])
+)
+-- and [posts], an index on [posts].[user_id], and its foreign key
+```
+
+**`FirstOrCreate`** found no user with that email on the first run. It inserted Alice, then both posts in one statement with her new key as `user_id`. SQL Server returns keys with `OUTPUT`, and pages with `OFFSET ... FETCH`, which needs an `ORDER BY`:
+
+```sql
+SELECT ... FROM [users] WHERE [users].[email] = @p1 ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+INSERT INTO [users] ([created_at], [updated_at], [name], [email], [age]) OUTPUT INSERTED.[id] VALUES (@p1, @p2, @p3, @p4, @p5)
+INSERT INTO [posts] ([created_at], [updated_at], [user_id], [title]) OUTPUT INSERTED.[id] VALUES (@p1, @p2, @p3, @p4), (@p5, @p6, @p7, @p8)
+```
+
+**`Include`** loaded every user's posts in one query:
+
+```sql
+SELECT ... FROM [users] WHERE [users].[age] >= @p1 ORDER BY [users].[name]
+SELECT ... FROM [posts] WHERE [posts].[user_id] IN (@p1)
+```
+
+**`SaveChanges`** compared Alice with the copy the session kept at load time. It wrote only `age` and the timestamp:
+
+```sql
+UPDATE [users] SET [age] = @p1, [updated_at] = @p2 WHERE [users].[id] = @p3
+```
+
+</TabItem>
 </Tabs>
 
 `&Users.Age` is a [field pointer](/models/field-probes) for the `age` column. A misspelled field doesn't compile.
@@ -426,6 +989,33 @@ rm hello.db
 
 </TabItem>
 <TabItem value="postgres" label="PostgreSQL">
+
+To delete the database and its data:
+
+```bash
+docker rm -f hello-db
+```
+
+</TabItem>
+<TabItem value="mysql" label="MySQL">
+
+To delete the database and its data:
+
+```bash
+docker rm -f hello-db
+```
+
+</TabItem>
+<TabItem value="mariadb" label="MariaDB">
+
+To delete the database and its data:
+
+```bash
+docker rm -f hello-db
+```
+
+</TabItem>
+<TabItem value="sqlserver" label="SQL Server">
 
 To delete the database and its data:
 

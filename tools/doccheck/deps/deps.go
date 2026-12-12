@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/microsoft/go-mssqldb"
 	_ "go.opentelemetry.io/otel/trace"
 	_ "modernc.org/sqlite"
 
@@ -24,6 +25,7 @@ import (
 	_ "github.com/skudra-go/ant/ids"
 	_ "github.com/skudra-go/ant/metrics"
 	_ "github.com/skudra-go/ant/migrate"
+	_ "github.com/skudra-go/ant/qb"
 	_ "github.com/skudra-go/ant/schema"
 	_ "github.com/skudra-go/ant/schema/schematest"
 	_ "github.com/skudra-go/ant/secure"
