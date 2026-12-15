@@ -443,13 +443,13 @@ WHERE "users"."id" = $3
 
 ant never changes your schema on its own. There is no auto-migrate, and `Open` doesn't touch the schema. `migrate diff` compares your structs with a stored snapshot and writes the difference as a plain SQL file, which you review before `migrate up` applies it. No database is needed to generate it. For an existing database, `migrate drift` lists every difference between your structs and the live schema until there are none.
 
-Migrations run on PostgreSQL only. On the other databases ant reads and writes your existing tables, and your current migration tool keeps the schema. [Migrations](/migrations/overview) covers new projects and how ant compares with GORM's AutoMigrate, Atlas and sqlc. [Adopting a database](/migrations/adopting) covers existing ones.
+Migrations run on all five databases. What one database can't do, such as a partial index on MySQL, `diff` refuses with the reason when it writes the file, not when the file runs. [Migrations](/migrations/overview) covers new projects and how ant compares with GORM's AutoMigrate, Atlas and sqlc. [Adopting a database](/migrations/adopting) covers existing ones.
 
 ## What it costs
 
-A session keeps a copy of every row it loads, so `SaveChanges` can find what changed. On a 1000-row read, that makes ant 1.2 times slower than the same query with `NoTracking`, and uses twice the memory. Read lists, exports and reports through the context `Open` returns, which doesn't track, or with `NoTracking`; untracked, ant read 1000 rows faster than GORM, Bun and ent in our runs, as fast as plain SQL.
+A session keeps a copy of every row it loads, so `SaveChanges` can find what changed. On a 1000-row read, that makes ant about 15% slower than the same query with `NoTracking`, and uses twice the memory. Read lists, exports and reports through the context `Open` returns, which doesn't track, or with `NoTracking`; untracked, ant read 1000 rows faster than GORM, Bun and ent in our runs, and 13% slower than plain SQL.
 
-Single-row reads and writes cost about the same in every library, because the round trip to the database is most of the time. ant uses the least memory of the four libraries, and Bun makes the fewest allocations on single-row reads and updates.
+Single-row reads and writes cost about the same in every library, because the round trip to the database is most of the time. With `NoTracking` where it applies, ant uses the least memory of the four libraries, and Bun makes the fewest allocations on single-row reads and updates.
 
 [Benchmarks](/reference/benchmarks) has the full tables and how to run them.
 
@@ -458,7 +458,7 @@ Single-row reads and writes cost about the same in every library, because the ro
 - **Some mistakes compile.** A field pointer from another model's probe, a pointer that isn't from a probe, and a `Find` key of the wrong type are refused when the query runs, not at build time. [antvet](/tooling/antvet) reports them in `go vet`. ent and sqlc catch these at build or generate time.
 - **Go 1.27 or later.** ant uses generic methods, so it can't support older Go.
 - **Pre-1.0.** The API can still change between releases.
-- **Migrations are PostgreSQL only.** The other four databases get queries, writes, relations, tracking and transactions, and keep their current migration tool.
+- **PostgreSQL first.** Every feature works there, and the whole feature suite runs on it. The other four lack a few, listed in [databases](/reference/databases). On MySQL and MariaDB a migration that changes tables can't run in a transaction, because those databases commit around each such statement.
 - **No down migrations.** To undo a change, write a new migration.
 - **Tracking holds memory.** A tracker grows until it's discarded and serves one unit of work at a time, so use an `ant.Session` per request.
 - **The last write wins** when two requests change the same field. Add an `ant:"version"` field to make the second save fail instead.

@@ -182,7 +182,7 @@ Both apply the same no-condition guard.
 
 ## Reloading an entity
 
-`Reload` replaces an entity's columns with what is stored now and discards unsaved changes. Relations are left alone.
+`Reload` replaces an entity's columns with what is stored now and discards unsaved changes. Relations are left alone. It reads from the primary, so a replica that lags behind your last write can't hand back the old row, which matters after a version conflict.
 
 ```go
 _, err := db.Users.Where(ant.Eq(&Users.ID, user.ID)).Update(ctx, ant.Set(&Users.Age, 41))

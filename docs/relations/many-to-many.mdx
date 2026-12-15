@@ -146,7 +146,7 @@ err := session.Students.Insert(ctx, cal)
 
 ## Keep data on the join table
 
-When the join table holds data of its own, like a grade or a date, make it a model with two has-many relations. It gets queries, timestamps, and hooks like any other model. ant has no separate pivot API.
+When the join table holds data of its own, like a grade or a date, make it a model and give it a table on the database struct. `Through("enrollments")` stays as it was. The model gets queries, timestamps and hooks like any other, and the relation keeps working through it. ant has no separate pivot API.
 
 ```go
 // spot-start
@@ -157,6 +157,16 @@ type Enrollment struct {
 	Grade     *string
 }
 // spot-end
+
+type SchoolDB struct {
+	ant.Context
+	Students    ant.Table[Student]
+	Courses     ant.Table[Course]
+	// spot-next-line
+	Enrollments ant.Table[Enrollment]
+}
 ```
 
-<Tests path="relations/many_to_many_test.go" />
+`Link` fills what an insert of `Enrollment` fills, the `ID` and both timestamps, so their `NOT NULL` columns don't fail it. Migrations give the pair a unique key besides the `ID`, so a repeated `Link` adds no second row. Read and set `Grade` through `db.Enrollments`, as for any model.
+
+<Tests path="relations" />

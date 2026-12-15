@@ -123,8 +123,8 @@ An insert with the key at its zero value, an empty string or the zero `uuid.UUID
 
 ```go
 err := db.Pages.Insert(ctx, &Page{Title: "Untitled"})
-// ant: the key is zero and nothing generates it: Page.ID is the zero main.Slug, and nothing
-// generates it: set it before the insert, generate it with ant.GenerateKey in Configure ...
+// ant: the key is zero and nothing generates it: Page.ID is the zero main.Slug: set it before
+// the insert, generate it with ant.GenerateKey in Configure, or give the column a default ...
 errors.Is(err, ant.ErrZeroKey) // true
 ```
 
@@ -177,7 +177,7 @@ A foreign key to it takes the type too. Changing a key's type later rewrites eve
 
 ### UUID columns outside PostgreSQL {#uuid-columns-outside-postgresql}
 
-Migrations are PostgreSQL only, so on the other databases you write the column. A `uuid.UUID` is sent as its text, so the column must take that text:
+Migrations pick the column for you: `uuid` on PostgreSQL, `char(36)` on MySQL, MariaDB and SQL Server, `text` on SQLite. If you write the table by hand, remember that a `uuid.UUID` is sent as its text, so the column must take that text:
 
 | Database | Column | Refused, or wrong |
 | --- | --- | --- |
@@ -188,7 +188,7 @@ Migrations are PostgreSQL only, so on the other databases you write the column. 
 
 SQL Server stores the text in a `uniqueidentifier`, but the driver reads one back in SQL Server's own byte order, so a `uuid.UUID` read from the row differs from the one written: `01a21faf-0845-78f0-...` comes back as `af1fa201-4508-f078-...`. A `Find` with the key read back then returns `ant.ErrNotFound`, and saving a row loaded through a session returns `ant.ErrConcurrency`. Use `char(36)` there, or make the key the driver's own type, `mssql.UniqueIdentifier` from `github.com/microsoft/go-mssqldb`, filled by `ids.UUIDv7[mssql.UniqueIdentifier]`, which reads a `uniqueidentifier` in its order.
 
-`ids.UUIDv7`, `ids.UUID` and `ids.ULID` sort by creation time, so new rows land at the end of an index, where a random UUID such as `uuid.New` scatters them across it. For snowflake integers:
+`ids.UUIDv7`, `ids.UUID` and `ids.ULID` sort by creation time, and keep increasing for ids made within the same millisecond, so new rows land at the end of an index, where a random UUID such as `uuid.New` scatters them across it. For snowflake integers:
 
 ```go
 // spot-next-line
@@ -205,7 +205,7 @@ next := flakes.Next()
 | --- | --- | --- | --- | --- |
 | `GenerateKey` in each model's `Configure` | Yes | Yes | All five | 7, from `ids.UUIDv7` |
 | A `BeforeInsert` hook on the base | Yes | No, `ant.ErrZeroKey`: it runs no hooks | All five | 7 |
-| A database default on the base | Yes | Writes the rows, but leaves the keys zero on the structs. SQLite refuses it | All but MySQL | What the default makes: 4 from PostgreSQL's `gen_random_uuid()`, 7 from its `uuidv7()` on 18 |
+| A database default on the base | Yes | Yes, one row per statement, reading each key back | All but MySQL | What the default makes: 4 from PostgreSQL's `gen_random_uuid()`, 7 from its `uuidv7()` on 18 |
 
 Outside PostgreSQL the column must take a UUID's text: see [UUID columns outside PostgreSQL](#uuid-columns-outside-postgresql).
 
@@ -293,7 +293,7 @@ err := db.Suppliers.Insert(ctx, supplier)
 // INSERT INTO "suppliers" ("name") VALUES ($1) RETURNING "id"
 ```
 
-`gen_random_uuid()` gives a version 4 UUID, which is random, so new rows scatter across the index. PostgreSQL 18 has `uuidv7()`, which sorts by time. `InsertMany` writes `DEFAULT` for these keys but doesn't read them back, so its structs keep the zero `uuid.UUID`: read the rows again, or generate the keys in Go. SQLite takes no `DEFAULT` in a `VALUES` list, so `InsertMany` returns `ant.ErrUnsupported` there. MariaDB, SQLite and SQL Server read the key back as PostgreSQL does, with `RETURNING` or `OUTPUT`. MySQL has neither, so an insert there returns `ant.ErrUnsupported`: `Supplier.Record.ID is a key the database fills, which mysql can only report through RETURNING`.
+`gen_random_uuid()` gives a version 4 UUID, which is random, so new rows scatter across the index. PostgreSQL 18 has `uuidv7()`, which sorts by time. MariaDB, SQLite and SQL Server read the key back as PostgreSQL does, with `RETURNING` or `OUTPUT`. `InsertMany` inserts such rows one per statement and reads each key back, because nothing else ties a returned key to its struct. Generate the keys in Go with `GenerateKey` to keep a batch in one statement. MySQL has neither, so an insert there returns `ant.ErrUnsupported`: `Supplier.Record.ID is a key the database fills, which mysql can only report through RETURNING`.
 
 ## Composite keys
 
@@ -367,7 +367,7 @@ same, err := session.Readings.Find(ctx, at.UTC()) // the tracked row, not a seco
 
 ## Sequences
 
-A column can draw from a named sequence, which migrations create.
+A column can draw from a named sequence, which migrations create. Only PostgreSQL and SQL Server have sequences: `diff` refuses one on MySQL, MariaDB and SQLite.
 
 ```go
 func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) {

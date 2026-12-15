@@ -1,0 +1,240 @@
+---
+slug: zero-values-and-change-tracking
+title: "Zero values, lost updates and the price of a snapshot"
+description: "Why ant, a Go ORM, diffs against what it loaded instead of asking which fields changed. What that fixes compared with GORM's Updates and Bun's OmitZero, and what it costs in memory and time on large reads, measured."
+authors: [borderss]
+tags: [go, orm, design]
+image: /img/blog/change-tracking.png
+keywords: [go orm, gorm zero value, gorm updates zero value not saved, bun omitzero, change tracking golang, unit of work go, optimistic concurrency, lost update]
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+Every Go ORM has to answer one question when you update a row: which columns do I write?
+
+Go can't tell an `Age` you set to `0` from an `Age` you never touched, they're both `0`. So libraries pick one of three answers. Skip the zero values, write every column, or make you list the columns. Each one loses you something: your zeros, a concurrent edit, or the convenience of not keeping a list.
+
+ant does a fourth thing. It keeps a copy of every row it loads, and when you save it writes the columns that differ from that copy. A zero is just a change like any other. This post is about what that fixes, the parts that turned out a lot harder than "diff two structs", and what it costs, with numbers.
+
+{/* truncate */}
+
+{/*
+```go
+type User struct {
+	ant.Base
+	Name   string
+	Email  string `ant:"unique"`
+	Age    int
+	Active bool
+	Bio    *string
+	Posts  []Post
+}
+```
+*/}
+
+## Setting a field to zero
+
+Same intent in three libraries, set Ada's age to 0 and deactivate her:
+
+<Tabs>
+<TabItem value="gorm" label="GORM 1.31">
+
+```go no-check
+db.Model(&user).Updates(User{
+	Name:   "Ada",
+	Age:    0,
+	Active: false,
+})
+```
+
+```sql
+UPDATE "users" SET "updated_at"='…',"name"='Ada' WHERE "id" = 1
+-- no age, no active
+```
+
+</TabItem>
+<TabItem value="bun" label="Bun 1.3">
+
+```go no-check
+_, err := db.NewUpdate().
+	Model(&user).
+	OmitZero().
+	WherePK().
+	Exec(ctx)
+```
+
+```sql
+UPDATE "users" SET "name" = 'Ada' WHERE "id" = 1
+-- OmitZero skips age and active too; without it, every column is written
+```
+
+</TabItem>
+<TabItem value="ant" label="ant" default>
+
+```go
+session := ant.Session(db)
+user, err := session.Users.Find(ctx, id)
+
+user.Age = 0
+user.Active = false
+
+err = session.SaveChanges(ctx)
+```
+
+```sql
+UPDATE "users" SET "age" = $1, "active" = $2, "updated_at" = $3
+WHERE "users"."id" = $4
+```
+
+</TabItem>
+</Tabs>
+
+GORM's `Updates` with a struct [only writes non-zero fields](https://gorm.io/docs/update.html). It's documented, so it isn't a bug, but it gets everyone once. The fix is `Select("Age", "Active")` or a `map[string]any`, and then your column names are strings again. Bun goes the other way: its update writes every column unless you opt into [`OmitZero`](https://bun.uptrace.dev/guide/query-update.html), and with `OmitZero` it skips zeros the same way GORM does.
+
+And writing every column has its own problem. GORM's `Save` does it too. Two requests load the same user, one changes the name, the other changes the age. Both save every column, so whichever lands second puts the other's field back to the old value. Neither request did anything wrong. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(classic lost update)</i>
+
+## What ant does instead
+
+You change the struct you loaded and call `SaveChanges`. Nothing passes along which fields changed, so a helper three calls deep can edit it and the save still sees it. If nothing changed, nothing is sent.
+
+The lost update goes away too, as long as the two requests touch different fields. The name request writes `name`, the age request writes `age`, and both edits survive. If both change the _same_ field, the last write wins. For rows where that matters, an `ant:"version"` field makes the save conditional:
+
+```go
+type Page struct {
+	ID      int64
+	Title   string
+	Slug    string `ant:"unique"`
+	Version int64  `ant:"version"`
+}
+```
+
+```sql
+UPDATE "pages" SET "title" = $1, "version" = $2
+WHERE "pages"."id" = $3 AND "pages"."version" = $4
+```
+
+If no row matches, the save returns `ant.ErrConcurrency`, writes nothing, and your handler can answer with a 409.
+
+## "Diff two structs" is the easy part
+
+The obvious way to do this is `reflect.DeepEqual` against the snapshot. It gets a surprising number of cases wrong, and every one of them shows up as either a missed change or a pointless `UPDATE`.
+
+Times were the first. A `time.Time` that comes back from the database can carry a different location than the one you assigned, even when it's the same instant. `DeepEqual` says those are different, so every save rewrites every timestamp. ant compares times as instants, at any depth, `sql.Null[time.Time]` included.
+
+Then NaN. `NaN != NaN`, so a float column holding NaN was always dirty. ant treats two NaNs as the same value.
+
+JSON columns decoded into a `map[string]any` can be edited in place, and setting one key has to count as a change. It does.
+
+`nil` and empty stay different on purpose though. `nil` is NULL and `""` is an empty string, and the database tells them apart too.
+
+For a type where none of that is right, `b.Comparer` on the model builder takes your own function for that field.
+
+Relations were harder. `Include` loads a user's posts into a slice, and the slice _is_ the interface:
+
+```go
+session := ant.Session(db)
+alice, err := session.Users.Include(&Users.Posts).Find(ctx, id)
+
+alice.Posts = append(alice.Posts, Post{Title: "New"})
+err = session.SaveChanges(ctx)
+```
+
+```sql
+INSERT INTO "posts" ("created_at", "updated_at", "user_id", "title", "published")
+VALUES ($1, $2, $3, $4, $5) RETURNING "id"
+```
+
+ant compares the slice with what it held at load by key, not by position, so `append`, `slices.Delete` and reordering are all safe. What happens to a child you take out depends on its foreign key:
+
+| You did | Foreign key | ant sends |
+| --- | --- | --- |
+| Appended a post | | `INSERT` |
+| Removed a post | required (`int64`) | `DELETE` |
+| Removed a post | nullable (`*int64`) | `UPDATE ... SET user_id = NULL` |
+| Moved a post to another user's slice | | `UPDATE ... SET user_id = $1` |
+| Never loaded `Posts` (`nil`) | | nothing |
+
+That last row matters more than it looks. A relation you never loaded is `nil`, which means "don't know", not "empty". So saving a user you loaded without `Include` leaves their posts alone instead of deleting all of them...
+
+## One tracker per unit of work
+
+Tracking means state, and state means a rule about sharing it. Every load returns the tracker's one instance of a row, so two requests on the same tracking context would load into the same structs while both of them change them.
+
+ant doesn't try to make that safe, it refuses. While one operation uses a tracker, a second one gets `ant.ErrConcurrentUse` straight away instead of waiting or corrupting something. The fix is a session per request:
+
+```go
+func rename(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	session := ant.Session(db)
+
+	user, err := session.Users.Find(ctx, id)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	user.Name = "Alice B."
+
+	err = session.SaveChanges(ctx)
+	if err != nil {
+		http.Error(w, "could not save", http.StatusInternalServerError)
+	}
+}
+```
+
+```sql
+SELECT ... FROM "users" WHERE "users"."id" = $1 LIMIT $2
+UPDATE "users" SET "name" = $1, "updated_at" = $2 WHERE "users"."id" = $3
+```
+
+A session shares the root's connection pool and doesn't need closing. The root, the context `Open` gives you, doesn't track at all, so it can never trip this. Reads, bulk updates, bulk deletes and inserts don't touch a tracker, and `SaveChanges` on the root returns `ant.ErrNoTracking`, which tells you to use a session.
+
+## What the snapshot costs
+
+<i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>Numbers updated on Dec 12 with ant v0.8.0, after a pile of allocation work since this was first written.</i>
+
+From [`tools/compare`](https://github.com/skudra-go/ant/blob/main/tools/compare/results.txt), median of 10 runs on my Ryzen 5 3600, Go 1.27.3, PostgreSQL 17.11 in Docker on WSL2. How they're measured, and what nearly made them wrong, is in the [benchmarks post](/blog/benchmarking-go-orms):
+
+| | ant | ant NoTracking | GORM | Bun | ent | | Plain SQL (baseline) |
+| --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
+| Read 1000 rows, µs | 2,194 | 1,903 | 3,383 | 2,456 | 2,439 | | 1,684 |
+| Read 1000 rows, KiB | 582 | 276 | 392 | 295 | 589 | | 257 |
+| 100 users and 500 posts, µs | 2,722 | 2,405 | 3,383 | 2,459 | 2,335 | | 1,631 |
+| Load, edit, save, µs | 891 | – | 902 | 918 | 2,055 | | 838 |
+
+On a 1000-row read, tracking costs about 15% more time and a bit over twice the memory compared with `NoTracking`. That's the price of a copy per row. With tracking off, ant reads those 1000 rows faster than the other three libraries, 13% over plain `database/sql`.
+
+For a request that loads one row, edits it and saves it, which is most handlers, the cost disappears into the round trip. ant is 6% over plain SQL there. <i style={{fontSize: '0.85em', color: 'var(--ifm-color-emphasis-600)'}}>(ent's number in that row is because its `UpdateOne` re-reads the row in a transaction, four statements against two, not because it's slow)</i>
+
+So the rule I go by: tracking on for request handlers, `NoTracking` for anything that reads a lot of rows and doesn't save them. Exports, reports, list endpoints.
+
+```go
+users, err := db.Users.NoTracking().All(ctx)
+```
+
+## When the explicit way is better
+
+Change tracking hides state, and that's a real cost, not only a memory one. A handler with GORM's `Updates(map[string]any{...})` says exactly what it writes, you can read the SQL right off the call. With ant you have to know what was loaded and what got touched since.
+
+For a targeted write that doesn't need to load the row, ant has the explicit form too:
+
+```go
+_, err := db.Users.
+	Where(ant.Eq(&Users.ID, id)).
+	Update(ctx, ant.Set(&Users.Age, 0))
+```
+
+If your service is mostly bulk writes, or you want every statement visible right where it's called, the explicit style of GORM, Bun or plain SQL fits better, and ant's tracker is overhead you'd turn off anyway.
+
+The details are in the docs: [SaveChanges](/tracking/save-changes), [changing relations](/tracking/changing-relations), [sessions](/tracking/sessions) and [optimistic concurrency](/lifecycle/optimistic-concurrency).
+
+## Try ant
+
+The [Quick start](/quick-start) is a complete program that loads a user, changes one field and saves it, on any of the five databases. The code is on [GitHub](https://github.com/skudra-go/ant).
+
+## What I'd like to hear
+
+Does refusing concurrent use with an error, instead of locking, match how you'd want this to fail?
+
+And for relations, is "removed from the slice means deleted if the key is required" what you'd expect, or would you rather it always unlinked? [Issues](https://github.com/skudra-go/ant/issues) and [Discussions](https://github.com/skudra-go/ant/discussions) are open.

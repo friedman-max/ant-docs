@@ -43,7 +43,7 @@ if errors.Is(err, ant.ErrNotFound) {
 | `ant.ErrMultipleRows` | `Single` found more than one |
 | `ant.ErrUnknownColumn` | A result column has no field, under [`WithStrict`](#strict-scanning) |
 | `ant.ErrCursor` | A cursor this query cannot use, including an invalid one supplied by a client |
-| `ant.ErrPaging` | A page number, page size or chunk size below 1, or a negative limit or offset. A client can cause this by sending invalid paging arguments |
+| `ant.ErrPaging` | A page number, page size or chunk size below 1, a negative limit or offset, or a page offset that would overflow. A client can cause this by sending invalid paging arguments |
 | `ant.ErrThenWithoutOrder` | `ThenBy` or `ThenByDesc` on a query with no preceding ordering |
 | `ant.ErrIncludeInEach` | `Each` with `Include`, which would need a second query while rows stream. Use `All`, or `Chunk` |
 | `ant.ErrQueryInEach` | A statement inside `Each` on a transaction or a context from `UseConn`, when the database cannot run another statement on the streaming connection |
@@ -159,7 +159,7 @@ Naming a version field in any of those is refused too, since ant moves it on by 
 
 ## Validation errors
 
-[Field rules](/lifecycle/validation) don't stop at the first failing field. The write joins one `*ant.ValidationError` per failure with `errors.Join`, even when only one fails. Each carries `Model`, `Field` and `Err`, and unwraps to the rule's error.
+[Field rules](/lifecycle/validation) don't stop at the first failing field. The write joins one `*ant.ValidationError` per failure with `errors.Join`, even when only one fails. Each carries `Model`, `Field` and `Err`, and unwraps to the rule's error. `Field` is the name the client sent: the json tag, with the path through embedded structs, such as `profile.city`, or the Go name when there is no tag.
 
 ```go
 err := db.Users.Insert(ctx, user)
@@ -176,6 +176,43 @@ _, ok := err.(*ant.ValidationError) // false, even for one failure
 ```
 
 A type assertion never matches, so use `errors.As`. To answer an API client with every field, walk the joined error: see [return validation errors to an API client](/lifecycle/validation#return-validation-errors-to-an-api-client).
+
+## Answer a request by the error's kind
+
+`ant.KindOf` sorts any error into one of seven kinds, so an HTTP or gRPC handler picks a status without a list of sentinels:
+
+```go
+func status(err error) int {
+	// spot-start
+	switch ant.KindOf(err) {
+	case ant.KindNotFound:
+		return http.StatusNotFound
+	case ant.KindInvalid:
+		return http.StatusUnprocessableEntity
+	case ant.KindConflict:
+		return http.StatusConflict
+	case ant.KindRetry, ant.KindUnavailable:
+		return http.StatusServiceUnavailable
+	case ant.KindCanceled:
+		return 499 // the client stopped waiting
+	}
+	// spot-end
+
+	return http.StatusInternalServerError
+}
+```
+
+| Kind | What it covers |
+| --- | --- |
+| `KindNotFound` | `ErrNotFound` |
+| `KindInvalid` | a `ValidationError`, a cursor or page the query can't use, a data exception such as a value too long or out of range, a `NOT NULL` or `CHECK` failure |
+| `KindConflict` | a unique or foreign key violation, `ErrConcurrency` |
+| `KindRetry` | a deadlock, a serialization failure or a lock timeout: nothing was committed, and running it again would likely work |
+| `KindUnavailable` | the database, not the request: a connection failure, the server's own deadline, too many connections |
+| `KindCanceled` | a context the caller canceled |
+| `KindInternal` | everything else, and `nil` |
+
+A kind prints its name, so `slog.Any("kind", ant.KindOf(err))` logs `kind=Conflict`, not `kind=3`.
 
 ## Database errors
 
@@ -205,7 +242,7 @@ A table that does not exist is `42P01` on all five, and the message says so, sin
 ```go
 users, err := db.Users.All(ctx)
 // ERROR: relation "users" does not exist (SQLSTATE 42P01); the table does not exist:
-// create it with EnsureCreated, or with a migration on PostgreSQL
+// create it with EnsureCreated, or with a migration
 ```
 
 | Function | SQLSTATE |
@@ -250,7 +287,16 @@ err := db.Users.Insert(ctx, user)
 slog.Error("insert failed", "sql", ant.FailedSQL(err))
 ```
 
-`ant.WithDetailedErrors()` adds the statement to every error's message. Leave it off where errors reach users. A database error's message can also quote a value, so do not return `err.Error()` to a client.
+`ant.WithDetailedErrors()` adds the statement to every error's message. Leave it off where errors reach users. A database error's message can also quote a value, as MySQL's `Duplicate entry 'ana@example.com' for key ...` does, so do not return `err.Error()` to a client.
+
+`ant.SafeErrorText` describes an error with no value in it, for your own logs and traces. It is the text ant's logger and tracer record by default:
+
+```go
+slog.Error("insert failed", "error", ant.SafeErrorText(err))
+// error="database error: SQLSTATE 23505 (conflict)"
+```
+
+An error with no SQLSTATE reads `database error (internal)`, with its kind. See [logging](/tooling/logging#errors-without-values).
 
 ## Strict scanning
 

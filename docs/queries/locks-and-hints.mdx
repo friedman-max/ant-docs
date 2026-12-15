@@ -73,7 +73,7 @@ err := ant.Session(db).Tx(ctx, func(tx *AppDB) error {
 
 When no row is free, `First` returns `ant.ErrNotFound`.
 
-Row locks depend on the database. PostgreSQL and MySQL have them all, MariaDB has `ForUpdate` only, and SQLite and SQL Server return `ant.ErrUnsupported`. See [databases](/reference/databases).
+PostgreSQL and MySQL have all four locks. MariaDB has `ForUpdate`, `NoWait` and `SkipLocked` on InnoDB from 10.6, but no `ForShare`.
 
 ## Add an optimizer hint
 

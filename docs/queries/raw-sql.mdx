@@ -27,7 +27,7 @@ type Summary struct {
 rows, err := ant.Raw[Summary](db, `SELECT name, age + 1 AS years_on FROM users`).All(ctx)
 ```
 
-[`ant.WithStrict`](/tooling/errors#strict-scanning) makes a column with no field an error. Two result columns for one field, as `SELECT *` over a join gives for `id`, are always an error that names them, where the field used to take the last one.
+[`ant.WithStrict`](/tooling/errors#strict-scanning) makes a column with no field an error. Two result columns for one field, as `SELECT *` over a join gives for `id`, are an error that names them.
 
 ## Scan a single value
 
@@ -58,6 +58,14 @@ b, err := ant.Raw[User](db, `SELECT * FROM users WHERE age IN (?)`, ages).All(ct
 
 c, err := ant.Raw[User](db, `SELECT * FROM users WHERE age IN (@ages)`, sql.Named("ages", ages)).All(ctx)
 // SELECT * FROM users WHERE age IN ($1, $2)
+```
+
+A named argument can appear more than once. PostgreSQL reuses `$1`, and the databases with `?` placeholders bind the value again at each use:
+
+```go
+e, err := ant.Raw[User](db, `SELECT * FROM users WHERE name = @q OR email = @q`, sql.Named("q", "ana")).All(ctx)
+// SELECT * FROM users WHERE name = $1 OR email = $1
+// MySQL, MariaDB and SQLite: ... WHERE name = ? OR email = ?, with "ana" bound twice
 ```
 
 An empty slice in `IN (?)` matches nothing. So does one in `NOT IN (?)`, as in SQL and unlike `ant.NotIn`:

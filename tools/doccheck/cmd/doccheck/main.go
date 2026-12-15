@@ -83,6 +83,7 @@ var imports = []string{
 	`"github.com/skudra-go/ant/ids"`,
 	`"github.com/skudra-go/ant/metrics"`,
 	`"github.com/skudra-go/ant/migrate"`,
+	`"github.com/skudra-go/ant/qb"`,
 	`"github.com/skudra-go/ant/schema"`,
 	`"github.com/skudra-go/ant/secure"`,
 	`"github.com/skudra-go/ant/validate"`,
