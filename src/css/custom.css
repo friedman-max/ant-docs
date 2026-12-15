@@ -270,6 +270,43 @@ pre,
   white-space: normal;
 }
 
+/* Release banner: a quiet strip above the navbar, in the theme's colours. The
+   content's own 85% would shrink the text twice, so it is set here once. */
+div[class*='announcementBar_'] {
+  background-color: color-mix(in srgb, var(--ant-accent) 6%, var(--ant-paper));
+  border-bottom: 1px solid var(--ant-line);
+  color: var(--ant-ink-soft);
+}
+
+div[class*='announcementBarContent_'] {
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+div[class*='announcementBarContent_'] a {
+  color: var(--ant-accent);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+div[class*='announcementBarContent_'] a:hover {
+  text-decoration: underline;
+}
+
+button[class*='announcementBarClose_'] {
+  color: var(--ant-ink-faint);
+  opacity: 1;
+}
+
+button[class*='announcementBarClose_'] svg {
+  height: 10px;
+  width: 10px;
+}
+
+button[class*='announcementBarClose_']:hover {
+  color: var(--ant-ink);
+}
+
 /* Navbar */
 
 /* The blur would make the navbar a containing block for the mobile menu, which is

@@ -1,10 +1,10 @@
 {
 	"module": "github.com/skudra-go/ant",
-	"version": "v0.6.0",
+	"version": "v0.8.0",
 	"packages": {
 		"ant": {
 			"path": "github.com/skudra-go/ant",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0",
 			"symbols": {
 				"Action": {
 					"kind": "type",
@@ -358,7 +358,7 @@
 				"ColumnBuilder.Sensitive": {
 					"kind": "method",
 					"decl": "func (c *ColumnBuilder) Sensitive() *ColumnBuilder",
-					"doc": "Sensitive keeps the column's values out of logs, even with LogValues."
+					"doc": "Sensitive keeps the column's bound values out of logs, even with LogValues."
 				},
 				"ColumnBuilder.Sequence": {
 					"kind": "method",
@@ -471,12 +471,17 @@
 				"Context.EnsureDeleted": {
 					"kind": "method",
 					"decl": "func (c *Context) EnsureDeleted(ctx context.Context) error",
-					"doc": "EnsureDeleted drops the tables of the context's models, with their data and whatever depends on them."
+					"doc": "EnsureDeleted drops the tables of the context's models, with their data, each before the tables it refers to."
 				},
 				"Context.HasChanges": {
 					"kind": "method",
 					"decl": "func (c *Context) HasChanges(ctx context.Context) (bool, error)",
 					"doc": "HasChanges reports whether SaveChanges has anything to write: an entity added, removed, or changed, and an entity added to, taken out of, or moved between the relations it loaded."
+				},
+				"Context.Migrations": {
+					"kind": "method",
+					"decl": "func (c *Context) Migrations() (*schema.Dialect, error)",
+					"doc": "Migrations returns the context's migration support: the one WithMigrations gave it, or else its dialect's own, from schema.Of."
 				},
 				"Context.Release": {
 					"kind": "method",
@@ -571,13 +576,13 @@
 					"kind": "method",
 					"decl": "func (d DeletedAt) MarshalJSON() ([]byte, error)",
 					"doc": "MarshalJSON writes null for a live row and the time for a deleted one.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/meta#DeletedAt.MarshalJSON"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/meta#DeletedAt.MarshalJSON"
 				},
 				"DeletedAt.UnmarshalJSON": {
 					"kind": "method",
 					"decl": "func (d *DeletedAt) UnmarshalJSON(data []byte) error",
 					"doc": "UnmarshalJSON reads null, which makes the row live, a time, or the {\"V\":...,\"Valid\":...} object DeletedAt was written as before it had MarshalJSON.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/meta#DeletedAt.UnmarshalJSON"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/meta#DeletedAt.UnmarshalJSON"
 				},
 				"DenseRank": {
 					"kind": "func",
@@ -864,6 +869,16 @@
 					"decl": "var ErrZeroKey = errors.New(\"ant: the key is zero and nothing generates it\")",
 					"doc": "ErrZeroKey reports an insert of an entity whose key is its type's zero value when nothing fills it: a uuid.UUID or string key with no GenerateKey and no default."
 				},
+				"ErrorKind": {
+					"kind": "type",
+					"decl": "type ErrorKind int",
+					"doc": "ErrorKind says what an app can do with an error, apart from a framework."
+				},
+				"ErrorKind.String": {
+					"kind": "method",
+					"decl": "func (k ErrorKind) String() string",
+					"doc": "String returns the kind's name, so a log line reads \"kind=Invalid\" and not \"kind=2\"."
+				},
 				"Events": {
 					"kind": "type",
 					"decl": "type Events struct{ … }",
@@ -1134,7 +1149,7 @@
 				"Gob.ColumnType": {
 					"kind": "method",
 					"decl": "func (g Gob[V]) ColumnType(dialect string) string",
-					"doc": "ColumnType implements schema.Typed."
+					"doc": "ColumnType implements schema.Typed: bytea on PostgreSQL, longblob on MySQL and MariaDB, whose blob holds only 64 KiB, varbinary(max) on SQL Server, and blob on SQLite and other databases."
 				},
 				"Gob.Scan": {
 					"kind": "method",
@@ -1340,12 +1355,12 @@
 				"Interceptor.After": {
 					"kind": "method",
 					"decl": "After(ctx context.Context, s *Statement, o Outcome)",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Interceptor.After"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Interceptor.After"
 				},
 				"Interceptor.Before": {
 					"kind": "method",
 					"decl": "Before(ctx context.Context, s *Statement) (context.Context, error)",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Interceptor.Before"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Interceptor.Before"
 				},
 				"Into": {
 					"kind": "func",
@@ -1410,7 +1425,7 @@
 				"JSON.ColumnType": {
 					"kind": "method",
 					"decl": "func (j JSON[V]) ColumnType(dialect string) string",
-					"doc": "ColumnType implements schema.Typed."
+					"doc": "ColumnType implements schema.Typed: jsonb on PostgreSQL, json on MySQL and MariaDB, nvarchar(max) on SQL Server, which has no JSON type, and text on SQLite and other databases."
 				},
 				"JSON.MarshalJSON": {
 					"kind": "method",
@@ -1756,6 +1771,46 @@
 					"decl": "func (k *KeyBuilder) NotGenerated() *KeyBuilder",
 					"doc": "NotGenerated means the application always supplies the key, so a zero key is written as zero."
 				},
+				"KindCanceled": {
+					"kind": "const",
+					"decl": "const KindCanceled ErrorKind",
+					"doc": "KindCanceled is a request the client stopped waiting for."
+				},
+				"KindConflict": {
+					"kind": "const",
+					"decl": "const KindConflict ErrorKind",
+					"doc": "KindConflict is a row changed under the caller, or a unique constraint."
+				},
+				"KindInternal": {
+					"kind": "const",
+					"decl": "const KindInternal ErrorKind",
+					"doc": "KindInternal is a bug, or an error KindOf does not place yet: answer 500 and log it."
+				},
+				"KindInvalid": {
+					"kind": "const",
+					"decl": "const KindInvalid ErrorKind",
+					"doc": "KindInvalid is the request's fault: a ValidationError, a cursor or paging value the query cannot use, a data exception (class 22), or a NOT NULL or CHECK failure."
+				},
+				"KindNotFound": {
+					"kind": "const",
+					"decl": "const KindNotFound ErrorKind",
+					"doc": "KindNotFound is ErrNotFound: the row is no longer there."
+				},
+				"KindOf": {
+					"kind": "func",
+					"decl": "func KindOf(err error) ErrorKind",
+					"doc": "KindOf returns the kind of err."
+				},
+				"KindRetry": {
+					"kind": "const",
+					"decl": "const KindRetry ErrorKind",
+					"doc": "KindRetry is a deadlock, a serialization failure, or a lock timeout, which would likely work if run again."
+				},
+				"KindUnavailable": {
+					"kind": "const",
+					"decl": "const KindUnavailable ErrorKind",
+					"doc": "KindUnavailable is the database and not the request: the server's own deadline, SQLSTATE classes 08/53/57 (connection, resources, operator intervention) and 53300/25006, or a connection failure that carries no SQLSTATE (driver.ErrBadConn, sql.ErrConnDone, a net.Error such as a refused or dropped dial)."
+				},
 				"Lag": {
 					"kind": "func",
 					"decl": "func Lag[V any](\n\tfield *V,\n) Expr[sql.Null[V]]",
@@ -1799,7 +1854,7 @@
 				"LogValues": {
 					"kind": "func",
 					"decl": "func LogValues() LogOption",
-					"doc": "LogValues includes argument values in logs."
+					"doc": "LogValues includes argument values and the driver's full error text in logs."
 				},
 				"Lower": {
 					"kind": "func",
@@ -1875,6 +1930,11 @@
 					"kind": "method",
 					"decl": "func (m *Merger[T]) WhenNotMatched(insert ...Mapping) *Merger[T]",
 					"doc": "WhenNotMatched inserts source rows with no target row."
+				},
+				"MigrationsOf": {
+					"kind": "func",
+					"decl": "func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error)",
+					"doc": "MigrationsOf returns the migration support that a context opened on d with these options has: the one WithMigrations gives, or else d's own, from schema.Of."
 				},
 				"Min": {
 					"kind": "func",
@@ -1979,7 +2039,7 @@
 				"ModelBuilder.Filter": {
 					"kind": "method",
 					"decl": "func (b *ModelBuilder[E]) Filter(name string, filter func(context.Context) Cond)",
-					"doc": "Filter adds a global filter, applied to every query of this model, including joins and subqueries."
+					"doc": "Filter adds a global filter, applied to every query of this model, including joins and subqueries, and to writes by key: SaveChanges' updates and deletes, and an upsert's update."
 				},
 				"ModelBuilder.ForeignKey": {
 					"kind": "method",
@@ -2069,7 +2129,7 @@
 				"ModelBuilder.Validate": {
 					"kind": "method",
 					"decl": "func (b *ModelBuilder[E]) Validate[V any](field *V, rule func(V) error)",
-					"doc": "Validate adds a rule for a field, checked before Insert, Upsert, and SaveChanges write it, as a Validate hook is."
+					"doc": "Validate adds a rule for a field, checked before Insert, Upsert, and SaveChanges write it, as a Validate hook is, and by Query.Check."
 				},
 				"ModelBuilder.View": {
 					"kind": "method",
@@ -2236,12 +2296,12 @@
 				"Outcome.Duration": {
 					"kind": "field",
 					"decl": "Duration time.Duration",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Outcome.Duration"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Outcome.Duration"
 				},
 				"Outcome.Err": {
 					"kind": "field",
 					"decl": "Err error",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Outcome.Err"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Outcome.Err"
 				},
 				"Page": {
 					"kind": "type",
@@ -2364,6 +2424,11 @@
 					"kind": "method",
 					"decl": "func (q *Query[T]) All(ctx context.Context) ([]*T, error)",
 					"doc": "All returns every matching row, as an empty slice if there are none."
+				},
+				"Query.Check": {
+					"kind": "method",
+					"decl": "func (q *Query[T]) Check(ctx context.Context) error",
+					"doc": "Check runs T's field rules against every matching row and returns the *ValidationError of each one that fails, joined."
 				},
 				"Query.Chunk": {
 					"kind": "method",
@@ -2910,6 +2975,11 @@
 					"decl": "func SQLState(err error) string",
 					"doc": "SQLState returns the database's error code for err, or \"\"."
 				},
+				"SafeErrorText": {
+					"kind": "func",
+					"decl": "func SafeErrorText(err error) string",
+					"doc": "SafeErrorText describes err for logs and traces without data the database may quote in its own message."
+				},
 				"SaveInterceptor": {
 					"kind": "type",
 					"decl": "type SaveInterceptor interface{ … }",
@@ -2990,7 +3060,7 @@
 					"kind": "method",
 					"decl": "func (s State) String() string",
 					"doc": "String returns the state's name.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/track#State.String"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/track#State.String"
 				},
 				"Statement": {
 					"kind": "type",
@@ -3000,18 +3070,18 @@
 				"Statement.Args": {
 					"kind": "field",
 					"decl": "Args []any",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Statement.Args"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Statement.Args"
 				},
 				"Statement.Replica": {
 					"kind": "field",
 					"decl": "Replica bool",
 					"doc": "read from a replica",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Statement.Replica"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Statement.Replica"
 				},
 				"Statement.SQL": {
 					"kind": "field",
 					"decl": "SQL string",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/exec#Statement.SQL"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/exec#Statement.SQL"
 				},
 				"Sub": {
 					"kind": "type",
@@ -3377,19 +3447,19 @@
 					"kind": "method",
 					"decl": "func (UnixTime) ColumnType(string) string",
 					"doc": "ColumnType implements schema.Typed.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/meta#UnixTime.ColumnType"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/meta#UnixTime.ColumnType"
 				},
 				"UnixTime.Scan": {
 					"kind": "method",
 					"decl": "func (t *UnixTime) Scan(src any) error",
 					"doc": "Scan implements sql.Scanner.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/meta#UnixTime.Scan"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/meta#UnixTime.Scan"
 				},
 				"UnixTime.Value": {
 					"kind": "method",
 					"decl": "func (t UnixTime) Value() (driver.Value, error)",
 					"doc": "Value implements driver.Valuer.",
-					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/internal/meta#UnixTime.Value"
+					"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/internal/meta#UnixTime.Value"
 				},
 				"Unlink": {
 					"kind": "func",
@@ -3426,7 +3496,8 @@
 				},
 				"ValidationError.Field": {
 					"kind": "field",
-					"decl": "Field string"
+					"decl": "Field string",
+					"doc": "Field names the failing field the way the client sends it: the json tag name, with the nested path through embedded structs, such as \"profile.city\" or \"addr.zip\"."
 				},
 				"ValidationError.Model": {
 					"kind": "field",
@@ -3512,6 +3583,11 @@
 					"decl": "func WithLooseScan() Option",
 					"doc": "WithLooseScan ignores result columns with no field."
 				},
+				"WithMigrations": {
+					"kind": "func",
+					"decl": "func WithMigrations(m *schema.Dialect) Option",
+					"doc": "WithMigrations replaces the migration support of the dialect, which schema.Of(dialect) returns otherwise: SchemaOf, EnsureCreated, EnsureDeleted and the migrate commands use m instead."
+				},
 				"WithNaming": {
 					"kind": "func",
 					"decl": "func WithNaming(naming Naming) Option",
@@ -3566,7 +3642,7 @@
 		},
 		"anttest": {
 			"path": "github.com/skudra-go/ant/anttest",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/anttest",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/anttest",
 			"symbols": {
 				"Factory": {
 					"kind": "type",
@@ -3642,7 +3718,7 @@
 		},
 		"dialect": {
 			"path": "github.com/skudra-go/ant/dialect",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect",
 			"symbols": {
 				"AppendNumbered": {
 					"kind": "func",
@@ -3889,6 +3965,16 @@
 					"decl": "BareSets bool",
 					"doc": "BareSets leaves the parentheses off UNION members."
 				},
+				"Syntax.CastIntegers": {
+					"kind": "field",
+					"decl": "CastIntegers bool",
+					"doc": "CastIntegers writes a value bound in integer arithmetic as CAST(? AS SIGNED), or UNSIGNED past the largest signed one, for MySQL, which takes a bare ? beside a DECIMAL, such as a sum, as DECIMAL(65,30): the result would come back with thirty zeros after the point."
+				},
+				"Syntax.CastNumeric": {
+					"kind": "field",
+					"decl": "CastNumeric bool",
+					"doc": "CastNumeric writes a bound decimal compared with an expression (a sum, a max, arithmetic) as CAST(? AS NUMERIC), for a database that binds the decimal's string Value as TEXT: a column's NUMERIC affinity converts the text before comparing, but an expression's result has no affinity, and the database orders every number before every text value (SQLite)."
+				},
 				"Syntax.DuplicateKey": {
 					"kind": "field",
 					"decl": "DuplicateKey bool",
@@ -3919,10 +4005,20 @@
 					"decl": "Functions map[string]string",
 					"doc": "Functions renames functions, such as LENGTH to LEN."
 				},
+				"Syntax.GroupsBySelected": {
+					"kind": "field",
+					"decl": "GroupsBySelected bool",
+					"doc": "GroupsBySelected names a GROUP BY expression's copy in the select list by its position in GROUP BY, and by its alias in HAVING and ORDER BY, for a database whose placeholders are not numbered, as MySQL's and MariaDB's are not: each copy binds its values apart, so the database sees different expressions."
+				},
 				"Syntax.HintInSelect": {
 					"kind": "field",
 					"decl": "HintInSelect bool",
 					"doc": "HintInSelect moves an optimizer hint to just after SELECT."
+				},
+				"Syntax.IntegerDiv": {
+					"kind": "field",
+					"decl": "IntegerDiv string",
+					"doc": "IntegerDiv writes a division of integers that cuts the fraction off, where / may not: \"DIV\" between the two (MySQL, MariaDB, where / divides exactly), or \"div\" as a function of both (PostgreSQL, where the sum of a bigint is a numeric, which / divides exactly)."
 				},
 				"Syntax.Lacks": {
 					"kind": "method",
@@ -3958,6 +4054,11 @@
 					"kind": "field",
 					"decl": "NoBooleans bool",
 					"doc": "NoBooleans turns EXISTS used as a value into a CASE."
+				},
+				"Syntax.NoEnumTypes": {
+					"kind": "field",
+					"decl": "NoEnumTypes bool",
+					"doc": "NoEnumTypes leaves off a cast to an enum type, for a database that holds an enum in a column type of its own, as MySQL's ENUM, or as a string with a check, so a value assigns to the column as it is."
 				},
 				"Syntax.NoFilter": {
 					"kind": "field",
@@ -4044,6 +4145,11 @@
 					"decl": "Unlimited string",
 					"doc": "Unlimited is the LIMIT to write when a query has only an OFFSET, for a database that cannot have one without the other."
 				},
+				"Syntax.UntypedValues": {
+					"kind": "field",
+					"decl": "UntypedValues bool",
+					"doc": "UntypedValues leaves the casts off the bound values of a VALUES source, for a database that takes their types from the values."
+				},
 				"Syntax.ValuesUnion": {
 					"kind": "field",
 					"decl": "ValuesUnion bool",
@@ -4068,7 +4174,7 @@
 		},
 		"ids": {
 			"path": "github.com/skudra-go/ant/ids",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/ids",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/ids",
 			"symbols": {
 				"NewSnowflake": {
 					"kind": "func",
@@ -4088,23 +4194,23 @@
 				"ULID": {
 					"kind": "func",
 					"decl": "func ULID() string",
-					"doc": "ULID returns a 26-character ULID: a millisecond timestamp and random bits in Crockford base 32, which sorts by time as text."
+					"doc": "ULID returns a 26-character ULID: a millisecond timestamp, a 12-bit sub-millisecond sequence, and random bits in Crockford base 32."
 				},
 				"UUID": {
 					"kind": "func",
 					"decl": "func UUID() string",
-					"doc": "UUID returns a version 7 UUID in its usual text form: a millisecond timestamp followed by random bits, so values sort by time."
+					"doc": "UUID returns a version 7 UUID in its usual text form."
 				},
 				"UUIDv7": {
 					"kind": "func",
 					"decl": "func UUIDv7[T ~[16]byte]() T",
-					"doc": "UUIDv7 returns a version 7 UUID as any 16-byte type: a millisecond timestamp followed by random bits, so values sort by time."
+					"doc": "UUIDv7 returns a version 7 UUID as any 16-byte type: a millisecond timestamp, a 12-bit sub-millisecond sequence, and random bits."
 				}
 			}
 		},
 		"metrics": {
 			"path": "github.com/skudra-go/ant/metrics",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/metrics",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/metrics",
 			"symbols": {
 				"Metrics": {
 					"kind": "type",
@@ -4171,7 +4277,7 @@
 		},
 		"migrate": {
 			"path": "github.com/skudra-go/ant/migrate",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/migrate",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/migrate",
 			"symbols": {
 				"Absorbed": {
 					"kind": "const",
@@ -4281,7 +4387,7 @@
 				},
 				"Config.Render": {
 					"kind": "field",
-					"decl": "Render func(*schema.Plan, schema.Dialect) (string, error)",
+					"decl": "Render func(*schema.Plan, *schema.Dialect) (string, error)",
 					"doc": "Render replaces how a plan becomes SQL."
 				},
 				"Config.SeedHooks": {
@@ -4365,8 +4471,8 @@
 				},
 				"ErrDrift": {
 					"kind": "var",
-					"decl": "var ErrDrift = errors.New(\"ant: database differs from the migrations\")",
-					"doc": "ErrDrift reports a database that differs from what migrations describe."
+					"decl": "var ErrDrift = errors.New(\"ant: database differs\")",
+					"doc": "ErrDrift reports a database that differs from the models or the snapshot."
 				},
 				"ErrDuplicateVersion": {
 					"kind": "var",
@@ -4628,7 +4734,7 @@
 		},
 		"mysql": {
 			"path": "github.com/skudra-go/ant/dialect/mysql",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect/mysql",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect/mysql",
 			"symbols": {
 				"Dialect": {
 					"kind": "var",
@@ -4676,6 +4782,11 @@
 					"decl": "func WithDialect(d dialect.Dialect) Option",
 					"doc": "WithDialect sets db.system from the dialect the context uses, in OpenTelemetry's spelling: postgresql, mysql, mariadb, sqlite, or mssql."
 				},
+				"WithErrorValues": {
+					"kind": "func",
+					"decl": "func WithErrorValues() Option",
+					"doc": "WithErrorValues records the driver's full error text in the span status and exception event."
+				},
 				"WithSystem": {
 					"kind": "func",
 					"decl": "func WithSystem(system string) Option",
@@ -4685,7 +4796,7 @@
 		},
 		"pgxext": {
 			"path": "github.com/skudra-go/ant/dialect/postgres/pgxext",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect/postgres/pgxext",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect/postgres/pgxext",
 			"symbols": {
 				"Batch": {
 					"kind": "type",
@@ -4741,7 +4852,7 @@
 		},
 		"postgres": {
 			"path": "github.com/skudra-go/ant/dialect/postgres",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect/postgres",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect/postgres",
 			"symbols": {
 				"Array": {
 					"kind": "type",
@@ -4924,7 +5035,7 @@
 		},
 		"qb": {
 			"path": "github.com/skudra-go/ant/qb",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/qb",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/qb",
 			"symbols": {
 				"Aliased": {
 					"kind": "func",
@@ -4975,6 +5086,11 @@
 					"decl": "type Binary struct{ … }",
 					"doc": "Binary is a binary operator, such as addition."
 				},
+				"Binary.Integer": {
+					"kind": "field",
+					"decl": "Integer bool",
+					"doc": "Integer marks arithmetic on integers, which stays integer arithmetic: a division cuts the fraction off, written as each database needs."
+				},
 				"Binary.Left": {
 					"kind": "field",
 					"decl": "Left Expr"
@@ -5022,6 +5138,11 @@
 					"decl": "type Cast struct{ … }",
 					"doc": "Cast converts a value to a database type."
 				},
+				"Cast.Enum": {
+					"kind": "field",
+					"decl": "Enum bool",
+					"doc": "Enum says Type names an enum type, which is quoted as a name."
+				},
 				"Cast.Type": {
 					"kind": "field",
 					"decl": "Type string"
@@ -5064,6 +5185,11 @@
 					"kind": "type",
 					"decl": "type Compare struct{ … }",
 					"doc": "Compare compares two expressions."
+				},
+				"Compare.Decimal": {
+					"kind": "field",
+					"decl": "Decimal bool",
+					"doc": "Decimal marks a compare whose value is a decimal, known from the type of the expression it was built on."
 				},
 				"Compare.Left": {
 					"kind": "field",
@@ -5780,7 +5906,7 @@
 		},
 		"schema": {
 			"path": "github.com/skudra-go/ant/schema",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/schema",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/schema",
 			"symbols": {
 				"AddCheck": {
 					"kind": "type",
@@ -5817,6 +5943,10 @@
 				"AddColumn.Column": {
 					"kind": "field",
 					"decl": "Column *Column"
+				},
+				"AddColumn.DeferNotNull": {
+					"kind": "field",
+					"decl": "DeferNotNull bool"
 				},
 				"AddColumn.References": {
 					"kind": "field",
@@ -6005,7 +6135,7 @@
 				},
 				"Backfill": {
 					"kind": "func",
-					"decl": "func Backfill(d Dialect, p *Plan)",
+					"decl": "func Backfill(d *Dialect, p *Plan)",
 					"doc": "Backfill fills AddColumn.Backfill on changes that need it, with the dialect's zero value."
 				},
 				"Change": {
@@ -6037,9 +6167,14 @@
 					"kind": "field",
 					"decl": "Name string"
 				},
+				"CheckName": {
+					"kind": "func",
+					"decl": "func CheckName(d *Dialect, table string, columns ...string) string",
+					"doc": "CheckName returns the default name of a check constraint on columns, as the check that keeps a column to an enum's values takes on a database with no enum type."
+				},
 				"CheckNames": {
 					"kind": "func",
-					"decl": "func CheckNames(d Dialect, c Change) error",
+					"decl": "func CheckNames(d *Dialect, c Change) error",
 					"doc": "CheckNames returns an error for a name the change gives that is longer than the database keeps."
 				},
 				"Column": {
@@ -6182,6 +6317,10 @@
 					"decl": "type CreateTable struct{ … }",
 					"doc": "CreateTable creates a table with its columns, primary key, unique constraints, and checks."
 				},
+				"CreateTable.IfMissing": {
+					"kind": "field",
+					"decl": "IfMissing bool"
+				},
 				"CreateTable.String": {
 					"kind": "method",
 					"decl": "func (c CreateTable) String() string",
@@ -6195,113 +6334,111 @@
 					"kind": "method",
 					"decl": "func (CreateTable) Warning() string"
 				},
+				"DDL": {
+					"kind": "type",
+					"decl": "type DDL interface{ … }",
+					"doc": "DDL writes the changes of a plan as SQL.",
+					"interface": true
+				},
+				"DDL.Prepare": {
+					"kind": "method",
+					"decl": "Prepare(d *Dialect, p *Plan) ([]Change, error)",
+					"doc": "Prepare returns the changes this database makes for the plan, in the order it makes them."
+				},
+				"DDL.Statements": {
+					"kind": "method",
+					"decl": "Statements(d *Dialect, c Change) ([]string, error)",
+					"doc": "Statements returns the SQL for one change, without terminators."
+				},
 				"Decode": {
 					"kind": "func",
 					"decl": "func Decode(data []byte) (*Schema, error)",
 					"doc": "Decode reads a snapshot file."
 				},
-				"Dialect": {
+				"DeferForeignKeys": {
+					"kind": "const",
+					"decl": "const DeferForeignKeys = \"-- ant:defer-foreign-keys\"",
+					"doc": "DeferForeignKeys is the directive that makes a migration run with foreign key checks off, which are checked once it has run, before its transaction commits."
+				},
+				"Deferring": {
 					"kind": "type",
-					"decl": "type Dialect interface{ … }",
-					"doc": "Dialect is what a database implements to take part in migrations.",
+					"decl": "type Deferring interface{ … }",
+					"doc": "Deferring is implemented by a change that must run with foreign key checks off, which Script marks with DeferForeignKeys.",
 					"interface": true
 				},
-				"Dialect.Canonical": {
+				"Deferring.DefersForeignKeys": {
 					"kind": "method",
-					"decl": "Canonical(ctx context.Context, conn *sql.Conn, target *Schema) (*Schema, error)",
-					"doc": "Canonical returns target as the database itself would store it, by creating it in a throwaway form."
+					"decl": "DefersForeignKeys() bool"
 				},
-				"Dialect.ColumnType": {
-					"kind": "method",
-					"decl": "ColumnType(t reflect.Type, f Facets) (string, bool)",
-					"doc": "ColumnType maps a Go type to a column type."
+				"Dialect": {
+					"kind": "type",
+					"decl": "type Dialect struct{ … }",
+					"doc": "Dialect is a database's migration support."
 				},
-				"Dialect.Database": {
-					"kind": "method",
-					"decl": "Database(ctx context.Context, q Querier) (string, error)",
-					"doc": "Database returns the name of the connected database."
+				"Dialect.DDL": {
+					"kind": "field",
+					"decl": "DDL DDL",
+					"doc": "DDL writes the changes of a plan as SQL."
 				},
-				"Dialect.EnsureTable": {
-					"kind": "method",
-					"decl": "EnsureTable(t *Table) ([]string, error)",
-					"doc": "EnsureTable returns statements that create t only if it is missing."
+				"Dialect.Inspector": {
+					"kind": "field",
+					"decl": "Inspector Inspector",
+					"doc": "Inspector reads the schema of a live database."
 				},
-				"Dialect.Explain": {
+				"Dialect.List": {
 					"kind": "method",
-					"decl": "Explain(err error) Failure",
-					"doc": "Explain returns what the driver knows about a failure in a script."
+					"decl": "func (d *Dialect) List(names []string) string",
+					"doc": "List writes names quoted and separated by commas."
 				},
-				"Dialect.Guarded": {
+				"Dialect.Literal": {
 					"kind": "method",
-					"decl": "Guarded(condition string, scripts ...string) string",
-					"doc": "Guarded returns a statement that runs the given scripts only if condition is true, for idempotent exports."
-				},
-				"Dialect.Inspect": {
-					"kind": "method",
-					"decl": "Inspect(ctx context.Context, q Querier, schemas []string) (*Schema, error)",
-					"doc": "Inspect reads the tables of the live database in the given schemas."
-				},
-				"Dialect.IsMissingTable": {
-					"kind": "method",
-					"decl": "IsMissingTable(err error) bool",
-					"doc": "IsMissingTable reports whether err says a table does not exist."
-				},
-				"Dialect.Lock": {
-					"kind": "method",
-					"decl": "Lock(\n\tctx context.Context,\n\tconn *sql.Conn,\n\tname string,\n) (release func(context.Context) error, err error)",
-					"doc": "Lock takes a lock that lasts until the release function runs, so that only one migrator works at a time."
+					"decl": "func (d *Dialect) Literal(value any) string",
+					"doc": "Literal writes a Go value as a SQL literal, with d's Types."
 				},
 				"Dialect.MaxIdentifier": {
 					"kind": "method",
-					"decl": "MaxIdentifier() int",
-					"doc": "MaxIdentifier is the longest allowed name, or 0 for no limit."
+					"decl": "func (d *Dialect) MaxIdentifier() int",
+					"doc": "MaxIdentifier is the longest name d keeps, or 0 for no limit."
 				},
 				"Dialect.Name": {
-					"kind": "method",
-					"decl": "Name() string"
+					"kind": "field",
+					"decl": "Name string",
+					"doc": "Name is the dialect's name, as dialect.Dialect gives it."
 				},
-				"Dialect.Placeholder": {
+				"Dialect.Names": {
+					"kind": "field",
+					"decl": "Names Names",
+					"doc": "Names quotes names and says how long they can be."
+				},
+				"Dialect.Need": {
 					"kind": "method",
-					"decl": "Placeholder(n int) string"
+					"decl": "func (d *Dialect) Need(what string, parts ...Part) error",
+					"doc": "Need returns an error wrapping ErrUnsupported if d is nil or lacks one of the parts, naming what is missing and what wanted it."
 				},
 				"Dialect.Quote": {
 					"kind": "method",
-					"decl": "Quote(ident string) string"
+					"decl": "func (d *Dialect) Quote(name string) string",
+					"doc": "Quote quotes a name with d's Names."
 				},
-				"Dialect.SameExpression": {
-					"kind": "method",
-					"decl": "SameExpression(a, b string) bool",
-					"doc": "SameExpression reports whether two stored expressions mean the same, when their text differs."
-				},
-				"Dialect.SessionReset": {
-					"kind": "method",
-					"decl": "SessionReset() string",
-					"doc": "SessionReset returns a statement that undoes session settings a script changed, or \"\"."
-				},
-				"Dialect.Split": {
-					"kind": "method",
-					"decl": "Split(script string) []string",
-					"doc": "Split separates a script into statements."
+				"Dialect.Runner": {
+					"kind": "field",
+					"decl": "Runner Runner",
+					"doc": "Runner runs migration files and keeps their history."
 				},
 				"Dialect.Statements": {
 					"kind": "method",
-					"decl": "Statements(c Change) ([]string, error)",
-					"doc": "Statements returns the SQL for one change, without terminators."
+					"decl": "func (d *Dialect) Statements(c Change) ([]string, error)",
+					"doc": "Statements returns the SQL for one change, with d's DDL."
 				},
-				"Dialect.Summary": {
+				"Dialect.Table": {
 					"kind": "method",
-					"decl": "Summary(ctx context.Context, q Querier) (*Summary, error)",
-					"doc": "Summary describes the connected database for a person."
+					"decl": "func (d *Dialect) Table(ref Ref) string",
+					"doc": "Table writes a table's name, quoted, with its schema if it has one."
 				},
-				"Dialect.Wipe": {
-					"kind": "method",
-					"decl": "Wipe(schemas []string) []string",
-					"doc": "Wipe returns statements that remove everything in the given schemas."
-				},
-				"Dialect.Zero": {
-					"kind": "method",
-					"decl": "Zero(columnType string) string",
-					"doc": "Zero returns the literal that fills a new NOT NULL column in existing rows, or \"\" if the type has no obvious one."
+				"Dialect.Types": {
+					"kind": "field",
+					"decl": "Types Types",
+					"doc": "Types says which column type holds a Go type."
 				},
 				"Diff": {
 					"kind": "func",
@@ -6510,6 +6647,26 @@
 					"kind": "field",
 					"decl": "Values []string"
 				},
+				"EnumColumn": {
+					"kind": "type",
+					"decl": "type EnumColumn struct{ … }",
+					"doc": "EnumColumn is how a database holds an enum in a column."
+				},
+				"EnumColumn.Check": {
+					"kind": "field",
+					"decl": "Check string",
+					"doc": "Check, if set, is a check constraint's expression that keeps the column to the enum's values."
+				},
+				"EnumColumn.Named": {
+					"kind": "field",
+					"decl": "Named bool",
+					"doc": "Named says Type is the enum's own type, which the schema creates and drops with CreateEnum and DropEnum."
+				},
+				"EnumColumn.Type": {
+					"kind": "field",
+					"decl": "Type string",
+					"doc": "Type is the column's type."
+				},
 				"ErrNewerFormat": {
 					"kind": "var",
 					"decl": "var ErrNewerFormat = errors.New(\"ant: snapshot was written by a newer version of ant\")",
@@ -6517,8 +6674,8 @@
 				},
 				"ErrUnsupported": {
 					"kind": "var",
-					"decl": "var ErrUnsupported = errors.New(\"ant: dialect does not support migrations\")",
-					"doc": "ErrUnsupported reports a dialect with no migration support."
+					"decl": "var ErrUnsupported = errors.New(\"ant: not supported by the dialect's migrations\")",
+					"doc": "ErrUnsupported reports a dialect with no migration support, one without the part of it a command needs, or a change its database cannot make."
 				},
 				"ExternalType": {
 					"kind": "type",
@@ -6545,16 +6702,6 @@
 					"decl": "Name string",
 					"doc": "Name is the type as the columns name it, without an array's brackets."
 				},
-				"ExternalTypes": {
-					"kind": "type",
-					"decl": "type ExternalTypes interface{ … }",
-					"doc": "ExternalTypes is implemented by a dialect that can tell which types the columns of a schema use that neither the schema nor the database itself makes, such as a domain, a composite type, or an extension's type.",
-					"interface": true
-				},
-				"ExternalTypes.ExternalTypes": {
-					"kind": "method",
-					"decl": "ExternalTypes(ctx context.Context, q Querier, s *Schema) ([]ExternalType, error)"
-				},
 				"Facets": {
 					"kind": "type",
 					"decl": "type Facets struct{ … }",
@@ -6568,6 +6715,11 @@
 				"Facets.Length": {
 					"kind": "field",
 					"decl": "Length int"
+				},
+				"Facets.Long": {
+					"kind": "field",
+					"decl": "Long bool",
+					"doc": "Long asks for a string with no length to have no practical limit either, as text: a database whose plain string has one, as MySQL's varchar(255), gives a longer type."
 				},
 				"Facets.Precision": {
 					"kind": "field",
@@ -6633,7 +6785,7 @@
 				},
 				"ForeignKeyName": {
 					"kind": "func",
-					"decl": "func ForeignKeyName(d Dialect, table string, columns ...string) string",
+					"decl": "func ForeignKeyName(d *Dialect, table string, columns ...string) string",
 					"doc": "ForeignKeyName returns the default name of a foreign key."
 				},
 				"Format": {
@@ -6735,7 +6887,7 @@
 				},
 				"IndexName": {
 					"kind": "func",
-					"decl": "func IndexName(d Dialect, table string, columns ...string) string",
+					"decl": "func IndexName(d *Dialect, table string, columns ...string) string",
 					"doc": "IndexName returns the default name of an index."
 				},
 				"IndexPart": {
@@ -6758,6 +6910,47 @@
 				"IndexPart.Nulls": {
 					"kind": "field",
 					"decl": "Nulls string"
+				},
+				"Inspector": {
+					"kind": "type",
+					"decl": "type Inspector interface{ … }",
+					"doc": "Inspector reads the schema of a live database.",
+					"interface": true
+				},
+				"Inspector.Canonical": {
+					"kind": "method",
+					"decl": "Canonical(ctx context.Context, d *Dialect, conn *sql.Conn, target *Schema) (*Schema, error)",
+					"doc": "Canonical returns target as the database itself would store it, which removes differences of spelling, such as int and integer, when comparing with Inspect's result."
+				},
+				"Inspector.DefaultSchema": {
+					"kind": "method",
+					"decl": "DefaultSchema(ctx context.Context, d *Dialect, q Querier) (string, error)",
+					"doc": "DefaultSchema names the schema that a table with no schema is in, or \"\" for a database with none."
+				},
+				"Inspector.ExternalTypes": {
+					"kind": "method",
+					"decl": "ExternalTypes(ctx context.Context, d *Dialect, q Querier, s *Schema) ([]ExternalType, error)",
+					"doc": "ExternalTypes returns the types that the columns of s use that neither s nor the database itself makes, such as a domain or an extension's type: a migration made from s alone fails on an empty database without them."
+				},
+				"Inspector.Inspect": {
+					"kind": "method",
+					"decl": "Inspect(ctx context.Context, d *Dialect, q Querier, schemas []string) (*Schema, error)",
+					"doc": "Inspect reads the tables of the live database in the given schemas."
+				},
+				"Inspector.RelationColumns": {
+					"kind": "method",
+					"decl": "RelationColumns(\n\tctx context.Context,\n\td *Dialect,\n\tq Querier,\n\tref Ref,\n) (columns []string, found bool, err error)",
+					"doc": "RelationColumns returns the columns of the table or view ref names, as a query of it would find it, in their order."
+				},
+				"Inspector.SameExpression": {
+					"kind": "method",
+					"decl": "SameExpression(d *Dialect, a, b string) bool",
+					"doc": "SameExpression reports whether two stored expressions mean the same, when their text differs."
+				},
+				"Inspector.Summary": {
+					"kind": "method",
+					"decl": "Summary(ctx context.Context, d *Dialect, q Querier) (*Summary, error)",
+					"doc": "Summary describes the connected database for a person."
 				},
 				"Key": {
 					"kind": "type",
@@ -6798,6 +6991,32 @@
 					"kind": "method",
 					"decl": "func (MoveTable) Warning() string"
 				},
+				"Names": {
+					"kind": "type",
+					"decl": "type Names interface{ … }",
+					"doc": "Names quotes names and says how long they can be.",
+					"interface": true
+				},
+				"Names.MaxIdentifier": {
+					"kind": "method",
+					"decl": "MaxIdentifier() int",
+					"doc": "MaxIdentifier is the longest name the database keeps, in bytes, or 0 for no limit."
+				},
+				"Names.Placeholder": {
+					"kind": "method",
+					"decl": "Placeholder(n int) string",
+					"doc": "Placeholder returns the bind parameter for position n, counted from 1."
+				},
+				"Names.Quote": {
+					"kind": "method",
+					"decl": "Quote(name string) string",
+					"doc": "Quote quotes a name, as dialect.Dialect does."
+				},
+				"NoDeferral": {
+					"kind": "func",
+					"decl": "func NoDeferral(d *Dialect) error",
+					"doc": "NoDeferral is the error of DeferForeignKeys on a database that cannot turn foreign key checks off for a file."
+				},
 				"NoTransaction": {
 					"kind": "const",
 					"decl": "const NoTransaction = \"-- ant:no-transaction\"",
@@ -6810,8 +7029,8 @@
 				},
 				"Of": {
 					"kind": "func",
-					"decl": "func Of(d any) (Dialect, error)",
-					"doc": "Of returns d's migration support, or ErrUnsupported."
+					"decl": "func Of(d any) (*Dialect, error)",
+					"doc": "Of returns d's migration support, which d provides through Provider, or ErrUnsupported."
 				},
 				"Online": {
 					"kind": "type",
@@ -6822,6 +7041,36 @@
 				"Online.RunsOnline": {
 					"kind": "method",
 					"decl": "RunsOnline() bool"
+				},
+				"Part": {
+					"kind": "type",
+					"decl": "type Part string",
+					"doc": "Part names one part of a Dialect."
+				},
+				"PartDDL": {
+					"kind": "const",
+					"decl": "const PartDDL Part",
+					"doc": "The parts of a Dialect."
+				},
+				"PartInspector": {
+					"kind": "const",
+					"decl": "const PartInspector Part",
+					"doc": "The parts of a Dialect."
+				},
+				"PartNames": {
+					"kind": "const",
+					"decl": "const PartNames Part",
+					"doc": "The parts of a Dialect."
+				},
+				"PartRunner": {
+					"kind": "const",
+					"decl": "const PartRunner Part",
+					"doc": "The parts of a Dialect."
+				},
+				"PartTypes": {
+					"kind": "const",
+					"decl": "const PartTypes Part",
+					"doc": "The parts of a Dialect."
 				},
 				"Partition": {
 					"kind": "type",
@@ -6851,6 +7100,11 @@
 					"decl": "func (p *Plan) Empty() bool",
 					"doc": "Empty reports whether there is nothing to do."
 				},
+				"Plan.From": {
+					"kind": "method",
+					"decl": "func (p *Plan) From() *Schema",
+					"doc": "From returns the schema the plan starts from, with the tables and columns it renames already under their new names, as the changes after the renames find them."
+				},
 				"Plan.Hints": {
 					"kind": "field",
 					"decl": "Hints []Hint"
@@ -6860,6 +7114,11 @@
 					"decl": "func (p *Plan) Online() bool",
 					"doc": "Online reports whether any change must run outside a transaction."
 				},
+				"Plan.To": {
+					"kind": "method",
+					"decl": "func (p *Plan) To() *Schema",
+					"doc": "To returns the schema the plan ends with."
+				},
 				"Plan.Warnings": {
 					"kind": "method",
 					"decl": "func (p *Plan) Warnings() []string",
@@ -6867,8 +7126,18 @@
 				},
 				"PrimaryKeyName": {
 					"kind": "func",
-					"decl": "func PrimaryKeyName(d Dialect, table string) string",
+					"decl": "func PrimaryKeyName(d *Dialect, table string) string",
 					"doc": "PrimaryKeyName returns the default name of a table's primary key."
+				},
+				"Provider": {
+					"kind": "type",
+					"decl": "type Provider interface{ … }",
+					"doc": "Provider is implemented by a dialect.Dialect that has migration support.",
+					"interface": true
+				},
+				"Provider.Migrations": {
+					"kind": "method",
+					"decl": "Migrations() *Dialect"
 				},
 				"Querier": {
 					"kind": "type",
@@ -6879,6 +7148,61 @@
 				"Querier.QueryContext": {
 					"kind": "method",
 					"decl": "QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)"
+				},
+				"Rebuild": {
+					"kind": "func",
+					"decl": "func Rebuild(p *Plan, changes []Change, inPlace func(Change) bool) []Change",
+					"doc": "Rebuild returns changes with every table that has a change inPlace reports false for rebuilt: all of that table's changes, as TableOf finds them, give way to one RebuildTable where the first of them was."
+				},
+				"RebuildTable": {
+					"kind": "type",
+					"decl": "type RebuildTable struct{ … }",
+					"doc": "RebuildTable makes a table again with a new definition and copies its rows into it, for a database that cannot make some changes in place: SQLite's ALTER TABLE cannot change a column or a constraint."
+				},
+				"RebuildTable.Changes": {
+					"kind": "field",
+					"decl": "Changes []Change",
+					"doc": "Changes are the changes it stands for, in the plan's order."
+				},
+				"RebuildTable.Copied": {
+					"kind": "method",
+					"decl": "func (c RebuildTable) Copied(d *Dialect) (columns, values []string)",
+					"doc": "Copied returns the columns of To that take their values from From's rows, each with the expression that reads it, in To's order: a column both have, by name, and a new column that existing rows need a value in, from Fill."
+				},
+				"RebuildTable.DefersForeignKeys": {
+					"kind": "method",
+					"decl": "func (RebuildTable) DefersForeignKeys() bool",
+					"doc": "DefersForeignKeys reports that foreign keys must not be enforced while the table is rebuilt: dropping the old table would delete, or refuse, the rows that refer to it."
+				},
+				"RebuildTable.Fill": {
+					"kind": "field",
+					"decl": "Fill map[string]string",
+					"doc": "Fill holds the value each new column of To that existing rows need takes in the copied rows, by column: the backfill of a new NOT NULL column."
+				},
+				"RebuildTable.From": {
+					"kind": "field",
+					"decl": "From *Table",
+					"doc": "From is the table as the plan finds it, after the plan's renames, and To is the table as the plan leaves it."
+				},
+				"RebuildTable.String": {
+					"kind": "method",
+					"decl": "func (c RebuildTable) String() string",
+					"doc": "String implements Change."
+				},
+				"RebuildTable.To": {
+					"kind": "field",
+					"decl": "To *Table",
+					"doc": "From is the table as the plan finds it, after the plan's renames, and To is the table as the plan leaves it."
+				},
+				"RebuildTable.Warning": {
+					"kind": "method",
+					"decl": "func (c RebuildTable) Warning() string",
+					"doc": "Warning implements Change."
+				},
+				"Reconcile": {
+					"kind": "func",
+					"decl": "func Reconcile(d *Dialect, live, expected *Schema)",
+					"doc": "Reconcile makes live use expected's text wherever the two mean the same, so that Diff, which compares text, sees no change."
 				},
 				"Ref": {
 					"kind": "type",
@@ -6898,17 +7222,6 @@
 					"kind": "method",
 					"decl": "func (r Ref) String() string",
 					"doc": "String returns the name as schema.table, or table in the default schema."
-				},
-				"RelationColumns": {
-					"kind": "type",
-					"decl": "type RelationColumns interface{ … }",
-					"doc": "RelationColumns is implemented by a dialect that can read the columns of a table or view by name, which drift compares with the views that read-only models read.",
-					"interface": true
-				},
-				"RelationColumns.RelationColumns": {
-					"kind": "method",
-					"decl": "RelationColumns(ctx context.Context, q Querier, ref Ref) (columns []string, ok bool, err error)",
-					"doc": "RelationColumns returns the columns of the relation ref names, found as a query of it would find it, in their order."
 				},
 				"RemoveEnumValue": {
 					"kind": "type",
@@ -7110,6 +7423,62 @@
 					"decl": "func (c Repartition) Warning() string",
 					"doc": "Warning implements Change."
 				},
+				"Runner": {
+					"kind": "type",
+					"decl": "type Runner interface{ … }",
+					"doc": "Runner runs migration files, and writes what the history needs.",
+					"interface": true
+				},
+				"Runner.Database": {
+					"kind": "method",
+					"decl": "Database(ctx context.Context, d *Dialect, q Querier) (string, error)",
+					"doc": "Database returns the name of the connected database."
+				},
+				"Runner.DeferForeignKeys": {
+					"kind": "method",
+					"decl": "DeferForeignKeys(\n\tctx context.Context,\n\td *Dialect,\n\tconn *sql.Conn,\n) (check func(context.Context, Querier) error, restore func(context.Context) error, err error)",
+					"doc": "DeferForeignKeys turns off foreign key checks on conn, before a file's transaction begins, for a file that says -- ant:defer-foreign-keys, as SQLite's table rebuilds do."
+				},
+				"Runner.Explain": {
+					"kind": "method",
+					"decl": "Explain(d *Dialect, err error) Failure",
+					"doc": "Explain returns what the driver knows about a failure in a script."
+				},
+				"Runner.Guarded": {
+					"kind": "method",
+					"decl": "Guarded(d *Dialect, condition string, scripts ...string) (string, error)",
+					"doc": "Guarded returns a statement that runs the given scripts only if condition is true, for idempotent exports."
+				},
+				"Runner.ImplicitCommit": {
+					"kind": "method",
+					"decl": "ImplicitCommit(d *Dialect, statement string) bool",
+					"doc": "ImplicitCommit reports whether the database commits the transaction when it runs statement, as MySQL does for DDL."
+				},
+				"Runner.IsMissingTable": {
+					"kind": "method",
+					"decl": "IsMissingTable(d *Dialect, err error) bool",
+					"doc": "IsMissingTable reports whether err says a table does not exist."
+				},
+				"Runner.Lock": {
+					"kind": "method",
+					"decl": "Lock(\n\tctx context.Context,\n\td *Dialect,\n\tconn *sql.Conn,\n\tname string,\n) (release func(context.Context) error, err error)",
+					"doc": "Lock takes a lock that lasts until the release function runs, so that only one migrator works at a time."
+				},
+				"Runner.SessionReset": {
+					"kind": "method",
+					"decl": "SessionReset(d *Dialect) string",
+					"doc": "SessionReset returns a statement that undoes session settings a script changed, or \"\"."
+				},
+				"Runner.Split": {
+					"kind": "method",
+					"decl": "Split(d *Dialect, script string) []string",
+					"doc": "Split separates a script into statements, understanding the database's quotes, comments and blocks."
+				},
+				"Runner.Wipe": {
+					"kind": "method",
+					"decl": "Wipe(ctx context.Context, d *Dialect, q Querier, schemas []string) ([]string, error)",
+					"doc": "Wipe returns statements that remove everything in the given schemas."
+				},
 				"Schema": {
 					"kind": "type",
 					"decl": "type Schema struct{ … }",
@@ -7186,8 +7555,8 @@
 				},
 				"Script": {
 					"kind": "func",
-					"decl": "func Script(d Dialect, p *Plan) (string, error)",
-					"doc": "Script writes a plan as a SQL file, with warnings as comments above the statements they concern."
+					"decl": "func Script(d *Dialect, p *Plan) (string, error)",
+					"doc": "Script writes a plan as a SQL file, with warnings as comments above the statements they concern, as the dialect's DDL prepares it."
 				},
 				"Sequence": {
 					"kind": "type",
@@ -7256,8 +7625,8 @@
 				},
 				"Statements": {
 					"kind": "func",
-					"decl": "func Statements(d Dialect, p *Plan) ([]string, error)",
-					"doc": "Statements returns the SQL of a plan, without comments."
+					"decl": "func Statements(d *Dialect, p *Plan) ([]string, error)",
+					"doc": "Statements returns the SQL of a plan, without the comments Script adds, as the dialect's DDL prepares it."
 				},
 				"Summary": {
 					"kind": "type",
@@ -7339,6 +7708,11 @@
 					"kind": "field",
 					"decl": "Uniques []*Key"
 				},
+				"TableOf": {
+					"kind": "func",
+					"decl": "func TableOf(c Change) (Ref, bool)",
+					"doc": "TableOf returns the table that a change alters, for a change to one table that the table keeps, or false for anything else: a change that creates, drops, renames or moves a table, renames a column, or is about a type or a sequence."
+				},
 				"TableSummary": {
 					"kind": "type",
 					"decl": "type TableSummary struct{ … }",
@@ -7366,9 +7740,40 @@
 					"kind": "method",
 					"decl": "ColumnType(dialect string) string"
 				},
+				"Types": {
+					"kind": "type",
+					"decl": "type Types interface{ … }",
+					"doc": "Types says which column type holds a Go type, and writes values as SQL.",
+					"interface": true
+				},
+				"Types.ColumnType": {
+					"kind": "method",
+					"decl": "ColumnType(d *Dialect, t reflect.Type, f Facets) (string, bool)",
+					"doc": "ColumnType maps a Go type to a column type."
+				},
+				"Types.Enum": {
+					"kind": "method",
+					"decl": "Enum(d *Dialect, column string, e *Enum) EnumColumn",
+					"doc": "Enum says how column holds one of an enum's values: as a type of its own that the schema creates, as PostgreSQL's CREATE TYPE, as an inline type, as MySQL's ENUM('a', 'b'), or as a string checked against the values."
+				},
+				"Types.Literal": {
+					"kind": "method",
+					"decl": "Literal(d *Dialect, value any) string",
+					"doc": "Literal writes a Go value as a SQL literal: a string, a bool, an integer, or nil for NULL."
+				},
+				"Types.NextValue": {
+					"kind": "method",
+					"decl": "NextValue(d *Dialect, sequence string) (string, error)",
+					"doc": "NextValue returns the default that draws a column's value from a sequence."
+				},
+				"Types.Zero": {
+					"kind": "method",
+					"decl": "Zero(d *Dialect, columnType string) string",
+					"doc": "Zero returns the literal that fills a new NOT NULL column in existing rows, or \"\" if the type has no obvious one."
+				},
 				"UniqueName": {
 					"kind": "func",
-					"decl": "func UniqueName(d Dialect, table string, columns ...string) string",
+					"decl": "func UniqueName(d *Dialect, table string, columns ...string) string",
 					"doc": "UniqueName returns the default name of a unique constraint."
 				},
 				"View": {
@@ -7397,7 +7802,7 @@
 		},
 		"secure": {
 			"path": "github.com/skudra-go/ant/secure",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/secure",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/secure",
 			"symbols": {
 				"ErrNoKeys": {
 					"kind": "var",
@@ -7431,8 +7836,8 @@
 				},
 				"Value.ColumnType": {
 					"kind": "method",
-					"decl": "func (Value[V]) ColumnType(string) string",
-					"doc": "ColumnType implements schema.Typed."
+					"decl": "func (Value[V]) ColumnType(dialect string) string",
+					"doc": "ColumnType implements schema.Typed: text, or nvarchar(max) on SQL Server, where text is a deprecated type that cannot be compared."
 				},
 				"Value.MarshalJSON": {
 					"kind": "method",
@@ -7467,7 +7872,7 @@
 		},
 		"sqlite": {
 			"path": "github.com/skudra-go/ant/dialect/sqlite",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect/sqlite",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect/sqlite",
 			"symbols": {
 				"Dialect": {
 					"kind": "var",
@@ -7478,7 +7883,7 @@
 		},
 		"sqlserver": {
 			"path": "github.com/skudra-go/ant/dialect/sqlserver",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/dialect/sqlserver",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/dialect/sqlserver",
 			"symbols": {
 				"Dialect": {
 					"kind": "var",
@@ -7489,7 +7894,7 @@
 		},
 		"validate": {
 			"path": "github.com/skudra-go/ant/validate",
-			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.6.0/validate",
+			"url": "https://pkg.go.dev/github.com/skudra-go/ant@v0.8.0/validate",
 			"symbols": {
 				"All": {
 					"kind": "func",

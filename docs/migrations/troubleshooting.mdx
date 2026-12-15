@@ -5,19 +5,28 @@ description: What each migration failure means, and what to do about it.
 
 ## A migration failed
 
-It ran in a transaction, so none of it stuck, and later migrations didn't run. Fix the file and run `up` again. [Fill a new column from existing data](/migrations/generated-sql#fill-a-new-column-from-existing-data) shows this case and its fix.
+On PostgreSQL, SQLite and SQL Server it ran in a transaction, so none of it stuck, and later migrations didn't run. The error names the line and the statement that failed, even when the database sends no position. Fix the file and run `up` again. [Fill a new column from existing data](/migrations/generated-sql#fill-a-new-column-from-existing-data) shows this case and its fix.
 
 ```text
-Error: ant: migration 0016_add_handle failed and was rolled back: ERROR: could not create unique index "people_handle_key" (SQLSTATE 23505)
-  Key (handle)=() is duplicated.
+Error: ant: migration 0012_hand failed and was rolled back, at line 5: ERROR: relation "usrs" does not exist (SQLSTATE 42P01)
+
+  5 | ALTER TABLE usrs ADD COLUMN nick text;
 ```
+
+On MySQL and MariaDB a file that changes a table has no transaction: see the next heading.
 
 ## A no-transaction migration failed partway
 
-Some of it may have run, so `up` refuses to continue. ant records such a file as failed before it starts, so one whose process was killed partway is `failed` too, with `it did not finish`, rather than pending, where `up` would run it again from the first statement. Check the database, then pick one.
+Some of it may have run, so `up` refuses to continue. This is the usual failure on MySQL and MariaDB, where every file that changes a table runs without a transaction, and it happens on any database for a file marked `-- ant:no-transaction`, such as `CREATE INDEX CONCURRENTLY` on PostgreSQL. The error says `failed partway, outside a transaction` and quotes the statement and its line. ant records such a file as failed before it starts, so one whose process was killed partway is `failed` too, with `it did not finish`, rather than pending, where `up` would run it again from the first statement. Look at what the database holds, then pick one.
 
-- If you undid what ran, or the file can run again: fix the file, run `repair`, then `up`.
-- If you finished it by hand: run `repair`, then `baseline <version>`.
+- If you finished it by hand: run `baseline <version>`, with the file's version. It records the file as applied. `repair` alone would not do: it clears the failed run, so `up` replays the file from its first statement and fails on the one that already ran.
+- If you undid what ran, or the file can run again from the top: fix the file, run `repair`, then `up`.
+
+```bash
+go run ./cmd/migrate baseline 0002
+```
+
+Keep a risky change in a file of its own on these databases, so a failure leaves one statement to check.
 
 ## `applied migration was changed`
 
@@ -57,13 +66,17 @@ A file that ran is gone. Put it back. For a Go migration, make sure the program 
 
 ## `drift` reports something you did on purpose
 
-To keep it, add it to the models and run `snapshot`, or put it in `Config.Ignore`. Each line says what the database would need to do to match: `drop index people_nick_idx` means the database has an index the snapshot doesn't.
+To keep it, add it to the models and run `snapshot`, or put it in `Config.Ignore`. Each line says what the database would need to do to match: `drop index people_nick_idx` means the database has an index the snapshot doesn't. On SQLite a constraint is compared by what it says, not by name, since SQLite can't rename one.
 
 ```text
 The database differs from the snapshot. To match, it would need to:
   drop index people_nick_idx on people
   drop column people.nick
 ```
+
+## `diff` says the database does not support something
+
+A change the database can't make is refused when `diff` writes the file, with `schema.ErrUnsupported` and the reason, instead of a file that fails when it runs. Sequences on MySQL, MariaDB and SQLite, a column that gains or loses `IDENTITY` on SQL Server, and `INCLUDE` columns on most databases are examples. Change the model, or write the change by hand in a file from `diff --empty`. The matrix is in [databases](/reference/databases).
 
 ## `drift` fails on a view
 
@@ -92,15 +105,15 @@ See [renames](/migrations/generated-sql#rename-a-column-or-table) and [enum valu
 
 ## `diff` refuses a name
 
-PostgreSQL cuts a name over 63 bytes. `diff` says which one; give it a shorter name.
+A database cuts a name over its limit: 63 bytes on PostgreSQL, 64 on MySQL and MariaDB, 128 on SQL Server. `diff` says which one; give it a shorter name.
 
 ```text
 Error: ant: index name "tickets_a_very_long_index_name_that_goes_well_beyond_the_limit_of_sixty_three_bytes" is 83 bytes, and postgres keeps only 63: give it a shorter one
 ```
 
-## `script` refuses a no-transaction migration
+## `script` refuses {#script-refuses-a-no-transaction-migration}
 
-`script` guards each migration with a check on the history table, which a migration without a transaction can't have. Use `script --plain`, or `up`. See [deploying](/migrations/deploying#hand-the-sql-to-someone-else).
+`script` guards each migration with a check on the history table, which a migration without a transaction can't have. Use `script --plain`, or `up`. On MySQL, MariaDB and SQLite `script` can't guard any migration, and says to run `up`. `script --plain` still works. See [deploying](/migrations/deploying#hand-the-sql-to-someone-else).
 
 ## `diff` wrote something you do not want
 

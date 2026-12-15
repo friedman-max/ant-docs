@@ -22,6 +22,25 @@ type Shop struct {
 
 `shops` gets a `created_by` column.
 
+### Embed an unexported struct {#embed-an-unexported-struct}
+
+The embedded type can be unexported, so a helper stays private to its package. Its exported fields are columns, as Go promotes them and `encoding/json` maps them.
+
+```go
+type owned struct {
+	CreatedBy string
+}
+
+type Document struct {
+	// spot-next-line
+	owned
+	ID    int64
+	Title string
+}
+```
+
+`documents` gets `created_by`. The struct's own unexported fields are not columns, like any unexported field. Embed it by value: `*owned` fails at `ant.Open` with `ant.ErrBadSchema`, `an embedded struct must be a value`, as an exported pointer does. Before v0.8.0 these fields were skipped, so after an upgrade `migrate diff` adds their columns.
+
 ## Group columns under a prefix
 
 The `embedded` tag does the same for a named field. `prefix` keeps two groups of the same type apart.

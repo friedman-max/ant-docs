@@ -7,7 +7,7 @@ These calls skip the model layer. They run no hooks, track nothing, and write re
 
 ## Insert many rows
 
-`InsertMany` writes rows in multi-row statements inside one transaction and returns how many went in. Generated keys are copied back onto your structs.
+`InsertMany` writes rows in multi-row statements inside one transaction and returns how many went in. Like `Insert`, it reads back what the database fills in: generated keys, columns whose `default=` a row leaves at zero, and read-only columns.
 
 ```go
 // spot-next-line
@@ -15,7 +15,11 @@ n, err := db.Users.InsertMany(ctx, users, ant.BatchSize(500))
 // INSERT INTO "users" (...) VALUES ($1, ...), ($7, ...), ... RETURNING "id"
 ```
 
-A batch holds 1,000 rows unless you set `ant.BatchSize`. ant also splits a batch to fit the database's [parameter limit](/reference/databases), so a size larger than one statement can take still works. The keys are cleared if it fails.
+A batch holds 1,000 rows unless you set `ant.BatchSize`. ant also splits a batch to fit the database's [parameter limit](/reference/databases), so a size larger than one statement can take still works. Everything read back is set to zero again if the call fails.
+
+A row that supplies its own key is read back with one `SELECT` per batch, found by that key. A row whose key the database fills from a default, such as `gen_random_uuid()`, has nothing else to find it by, so those rows go in one at a time, as `Insert` does. A database with no `RETURNING` refuses that case with `ant.ErrUnsupported`, as `Insert` does.
+
+Relations and hooks are skipped, so set a column a `BeforeInsert` hook would fill, such as a tenant, on each row. [Global filters](/lifecycle/global-filters) don't apply to inserts.
 
 `InsertMany` ignores relation fields. To save a graph, use [`Insert`](/writing/insert#insert-a-whole-graph).
 
@@ -29,9 +33,9 @@ n, err := db.Users.InsertMany(ctx, users, ant.WithConflict(ant.OnConflict(&Users
 // INSERT INTO "users" (...) VALUES ($1, ...), ($7, ...) ON CONFLICT ("email") DO NOTHING
 ```
 
-`n` counts the rows written. Skipped rows may leave their structs without a key, so keys are not copied back when a conflict clause is set.
+`n` counts the rows written. Skipped rows may leave their structs without a key, so with a conflict clause only generated keys are read back, and defaults are not.
 
-With `DoUpdate` or `Set`, existing rows are updated instead. A model with a version increments it for each row updated, and `InsertMany` doesn't check it. See [upsert](/writing/upsert-and-merge#versioned-rows).
+With `DoUpdate` or `Set`, existing rows are updated instead. A model with a version increments it for each row updated, and `InsertMany` doesn't check it. See [upsert](/writing/upsert-and-merge#versioned-rows). The update carries the model's [global filters](/lifecycle/global-filters), so a conflict with another tenant's row writes nothing.
 
 On MySQL and MariaDB, rows with generated keys go in one statement each, since the key comes from `LastInsertId`. See [databases](/reference/databases).
 
@@ -75,6 +79,8 @@ n, err := db.Archives.InsertFrom(ctx, ant.Project[Archive](
 // SELECT "posts"."title" AS "title", 'archived' AS "tag"
 // FROM "posts" WHERE "posts"."published" = $1
 ```
+
+`InsertFrom` also fills the columns ant keeps for you when the projection leaves them out: `CreatedAt` and `UpdatedAt`, the version (at 1) and the model's discriminator. A mapping you give for one of them wins. So a target with `NOT NULL` on those columns needs no `ant.IntoExpr` for each.
 
 Mapping one column twice returns an error before anything runs. A column the projection doesn't map gets its default, so it needs one in the table: a `string` field with no `default=` is `NOT NULL` with none, and the insert fails with a not-null violation.
 
@@ -142,7 +148,7 @@ type PageDB struct {
 
 ## Empty a table
 
-`Truncate` empties a table, faster than `Delete`. It fails on a table others still refer to. It doesn't clear the tracker, so call `db.ClearTracked(ctx)` if you hold these rows.
+`Truncate` empties a table, faster than `Delete`. It fails on a table others still refer to. It doesn't clear the tracker, so call `db.ClearTracked(ctx)` if you hold these rows. SQLite has no `TRUNCATE` and returns a syntax error: use `db.Posts.Unfiltered().Delete(ctx)` there. MySQL and MariaDB commit the open transaction around it, so don't call it inside a `Tx` you mean to roll back.
 
 ```go
 // spot-next-line

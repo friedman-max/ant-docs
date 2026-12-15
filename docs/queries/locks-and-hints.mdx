@@ -73,7 +73,7 @@ err := ant.Session(db).Tx(ctx, func(tx *AppDB) error {
 
 When no row is free, `First` returns `ant.ErrNotFound`.
 
-PostgreSQL and MySQL support all four methods. On MariaDB, ant supports `ForUpdate` with `NoWait` or, on InnoDB from 10.6, `SkipLocked`. Ant does not support `ForShare` on MariaDB. See [row locks by database](/reference/databases#row-locks).
+PostgreSQL and MySQL have all four locks. MariaDB has `ForUpdate`, `NoWait` and `SkipLocked` on InnoDB from 10.6, but no `ForShare`.
 
 ## Add an optimizer hint
 

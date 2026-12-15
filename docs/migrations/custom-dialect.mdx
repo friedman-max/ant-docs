@@ -1,0 +1,273 @@
+---
+title: Replace a part, or add a database
+description: Change how a built-in database writes migrations, with one part of schema.Dialect, or give migrations to a database of your own.
+---
+
+A database's migration support is a `*schema.Dialect` made of five parts. You can replace one and keep the other four, which is how an application teaches `diff` a column type of its own. The same parts are how a database ant doesn't ship gets migrations.
+
+| Part | What it does |
+| --- | --- |
+| `Names` | Quotes names, writes placeholders, says how long a name can be |
+| `Types` | Maps a Go type to a column type, and writes zero values, literals and enums |
+| `DDL` | Writes each change of a plan as SQL, and orders them |
+| `Inspector` | Reads a live database, for `drift`, `EnsureCreated` and `db-show` |
+| `Runner` | Splits a file into statements, takes the migration lock, and explains a failure, for `up` and `status` |
+
+A part that is `nil` leaves out what needs it. A command that needs it fails with `schema.ErrUnsupported` and names the part: `Names`, `Types` and `DDL` are enough to write migrations, a `Runner` applies them, and an `Inspector` adds `drift` and `EnsureCreated`.
+
+## Give a type of yours a column
+
+Say the application has a `Money` type that stores itself as whole cents. No database knows its column, so `diff` stops and names the field:
+
+```go
+// Money is an amount in whole cents.
+type Money struct{ cents int64 }
+
+func (m Money) Value() (driver.Value, error) { return m.cents, nil }
+
+func (m *Money) Scan(src any) error {
+	cents, ok := src.(int64)
+	if !ok {
+		return fmt.Errorf("money: cannot scan %T", src)
+	}
+
+	m.cents = cents
+
+	return nil
+}
+
+type Bill struct {
+	ID    int64
+	Total Money
+}
+```
+
+Name the type once, in the `Types` part, instead of on every model with `.Type("bigint")`. `schema.Of` returns the built-in dialect's parts, a fresh copy you may change. Embed the `Types` you replace, so every other type keeps its column:
+
+```go
+type moneyTypes struct{ schema.Types }
+
+func (t moneyTypes) ColumnType(
+	d *schema.Dialect,
+	of reflect.Type,
+	f schema.Facets,
+) (string, bool) {
+	if of == reflect.TypeFor[Money]() {
+		return "bigint", true
+	}
+
+	return t.Types.ColumnType(d, of, f)
+}
+```
+
+Hand the result to `ant.WithMigrations`, wherever the dialect is used:
+
+```go
+m, err := schema.Of(postgres.Dialect)
+if err != nil {
+	return err
+}
+
+// spot-next-line
+m.Types = moneyTypes{m.Types}
+
+db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn, ant.WithMigrations(m))
+```
+
+Now every `Money` field is a `bigint` in `diff`, `EnsureCreated` and `SchemaOf`. Every method of a part takes the whole `*schema.Dialect` and reaches the other parts through it, so a replaced part is the one every other part uses too.
+
+## One place for the options
+
+The command line tool and the application must see the same parts, or `diff` writes a column the application doesn't expect. Keep the options in one function and give them to both: `migrate.Config.Options` takes the same `ant.Option`s as `ant.Open`, and `Main` passes them to `ant.SchemaOf` and `ant.Open`.
+
+```go
+func options() []ant.Option {
+	m, err := schema.Of(postgres.Dialect)
+	if err != nil {
+		panic(err)
+	}
+
+	m.Types = moneyTypes{m.Types}
+
+	return []ant.Option{ant.WithMigrations(m)}
+}
+
+func main() {
+	// spot-next-line
+	migrate.Main[AppDB](postgres.Dialect, migrate.Config{Options: options()})
+}
+```
+
+Code that needs the parts a context uses can ask for them. `ant.MigrationsOf(dialect, options...)` needs no connection, so a program can use it before it opens a context, and `db.Migrations()` gives what an open context has: the one `WithMigrations` set, or else the dialect's own.
+
+```go
+m, err := ant.MigrationsOf(postgres.Dialect, options()...)
+if err != nil {
+	return err
+}
+
+fmt.Println(m.Name, m.Quote("total"))
+```
+
+## Write tables your way
+
+Replace `DDL` the same way: embed it, and override `Statements`, which returns the SQL of one change without its terminator. This one makes every MySQL table use dynamic rows:
+
+```go
+type dynamicRows struct{ schema.DDL }
+
+func (d dynamicRows) Statements(m *schema.Dialect, c schema.Change) ([]string, error) {
+	statements, err := d.DDL.Statements(m, c)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, ok := c.(schema.CreateTable); ok {
+		for i, statement := range statements {
+			if strings.HasPrefix(statement, "CREATE TABLE") {
+				statements[i] = statement + " ROW_FORMAT = DYNAMIC"
+			}
+		}
+	}
+
+	return statements, nil
+}
+```
+
+```sql
+CREATE TABLE `people` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `name` varchar(255) NOT NULL,
+    PRIMARY KEY (`id`)
+) ROW_FORMAT = DYNAMIC;
+```
+
+A table that SQLite rebuilds is made by the `DDL` you put in, since the parts reach each other through the dialect.
+
+## Add a database {#add-a-database}
+
+A database is two things to ant. A `dialect.Dialect` writes queries: it names the driver, quotes names, writes placeholders and renders each statement. A `Migrations()` method on it returns the `*schema.Dialect` above, for `diff`, `up` and the rest. `ant.Open`, `SchemaOf`, `migrate.Main` and `schema.Of` all find it there.
+
+Most databases are close to one ant ships. This one speaks PostgreSQL's SQL and wire protocol, so it uses pgx, but it has no `MERGE` and no lateral joins:
+
+```go
+// Compat is a database that speaks PostgreSQL, without MERGE or lateral joins.
+type Compat struct{}
+
+// spot-start
+var compatSyntax = func() dialect.Syntax {
+	s := *dialect.SyntaxOf(postgres.Dialect)
+	s.Missing = append(slices.Clone(s.Missing), dialect.Merge, dialect.LateralJoin)
+
+	return s
+}()
+// spot-end
+
+func (Compat) Name() string              { return "compat" }
+func (Compat) DriverName() string        { return "pgx" }
+func (Compat) Placeholder(n int) string  { return postgres.Dialect.Placeholder(n) }
+func (Compat) Quote(ident string) string { return postgres.Dialect.Quote(ident) }
+func (Compat) SupportsReturning() bool   { return true }
+func (Compat) Syntax() *dialect.Syntax   { return &compatSyntax }
+
+// Render goes through dialect.Render with Compat itself, so it reads Compat's
+// Syntax and not PostgreSQL's.
+func (c Compat) Render(stmt qb.Statement) (string, []any, error) {
+	return dialect.Render(c, stmt)
+}
+
+// spot-start
+func (Compat) Migrations() *schema.Dialect {
+	m, err := schema.Of(postgres.Dialect)
+	if err != nil {
+		panic(err)
+	}
+
+	m.Name = "compat"
+
+	return m
+}
+// spot-end
+```
+
+`dialect.Render` writes PostgreSQL's SQL, and `dialect.Syntax` lists where a database differs: what it lacks, and how it spells paging, upserts, `RETURNING`, booleans and the rest. Copying PostgreSQL's and adding to `Missing` is enough here. A query that needs a missing feature now fails before it reaches the database:
+
+```go
+db, err := ant.Open[AppDB](ctx, Compat{}, dsn)
+if err != nil {
+	return err
+}
+
+newest := db.Posts.Where(ant.EqCol(&Posts.UserID, &Users.ID)).OrderByDesc(&Posts.ID).Limit(2)
+
+_, err = ant.JoinLateral(db.Users.Query(), newest).
+	Select(func(u *User, p *Post) string { return p.Title }).
+	All(ctx)
+// errors.Is(err, ant.ErrUnsupported)
+// ant: not supported by this database: lateral joins on compat
+```
+
+Migrations use the same dialect:
+
+```go title="cmd/migrate/main.go"
+func main() {
+	migrate.Main[AppDB](Compat{})
+}
+```
+
+A few things follow from the name:
+
+- `Name` is recorded in the snapshot, and `diff` refuses a snapshot written for another database. A project that runs on several sets `migrate.Config.PerDialect`, which keeps each database's files in a folder of its own.
+- Types that choose their own column, such as `ant.JSON` (`jsonb` on PostgreSQL) and `ant.Gob`, read the name. Under a new name they get their fallback, `text` and `blob`. If yours should keep PostgreSQL's, map them in your `Types`, as `Money` is mapped above.
+- `Migrations()` returns a new value on each call, which a caller may change.
+
+A database further from the built-in ones needs more of its own: a `Quote` and `Placeholder` in its style, the `Syntax` flags that describe it, and the parts of `schema.Dialect` that differ. Start from the dialect closest to yours, replace what differs, and run the kit below until it passes.
+
+## Check it on a live database
+
+`schema/schematest` is the kit ant runs on its own five dialects. `Run` walks a model through its changes, from creating tables to changing a column's type. For each change it writes the migration with your DDL, runs it as `up` does, and checks that the rows kept their values. With an `Inspector` it also reads the database back and checks that `drift` finds nothing. It then checks the `Runner`: splitting a file, the lock, quoting a value, and telling a missing table. Give it an empty database of its own, since `Run` empties it:
+
+```go title="migrations_test.go"
+package app
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/schema"
+	"github.com/skudra-go/ant/schema/schematest"
+)
+
+func TestMigrations(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "kit.db")+
+		"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer db.Close()
+
+	m, err := schema.Of(sqlite.Dialect)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// spot-start
+	schematest.Run(
+		t,
+		m,
+		db,
+		schematest.Lacks(schematest.Sequences),
+		schematest.Ignores(schematest.Comments),
+	)
+	// spot-end
+}
+```
+
+Replace a part of `m` before the call, as above, to test it. `Lacks` names the features the database doesn't have, here SQLite's sequences: the scenarios that need one are skipped, and `Run` checks that your DDL refuses it with an error, instead of writing SQL the database would not take. The features are `Enums`, `Sequences`, `Generated`, `Comments`, `PartialIndexes`, `ExpressionIndexes`, `IdentityChanges` and `DescendingIndexes`. `schematest.Ignores` is for a feature the database leaves out without an error, as SQLite does for comments: the scenarios still run, and the inspector must leave the feature out too.
+
+<Tests path="migrations/parts_test.go" />

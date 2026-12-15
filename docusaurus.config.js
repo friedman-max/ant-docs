@@ -138,6 +138,14 @@ const config = {
             'ant is a Go ORM. Models are plain structs, queries are checked by the compiler, and there is no code generation step.',
         },
       ],
+      // A new id per release, so a reader who closed the last bar sees this one.
+      // Its colours are in src/css/custom.css, so it follows dark mode.
+      announcementBar: {
+        id: 'release-v0-8-0',
+        content:
+          'ant <b>v0.8.0</b> is out: <a href="/migrations/overview">migrations</a> now run on all five databases, and global filters guard writes as well as reads. <a href="https://github.com/skudra-go/ant/releases/tag/v0.8.0">What changed</a>',
+        isCloseable: true,
+      },
       colorMode: {
         defaultMode: 'light',
         respectPrefersColorScheme: true,

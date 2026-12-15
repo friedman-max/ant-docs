@@ -11,10 +11,10 @@ Validation runs before every insert and update, an `Upsert` included. A failure 
 
 ```go
 type Signup struct {
-	ID    int64
-	Name  string
-	Email string
-	Age   int
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Age   int    `json:"age"`
 }
 
 func (Signup) Configure(b *ant.ModelBuilder[Signup]) {
@@ -93,19 +93,19 @@ func (s *Signup) Validate(ctx context.Context) error {
 
 ## Read the error
 
-Field rules don't stop at the first failing field. The write joins one `*ant.ValidationError` per failure, with `errors.Join`. Each names the model and field, and wraps the rule's error, so `errors.Is` works with `validate.ErrRequired` and your own errors.
+Field rules don't stop at the first failing field. The write joins one `*ant.ValidationError` per failure, with `errors.Join`. Each names the model and the field as a client sends it, and wraps the rule's error, so `errors.Is` works with `validate.ErrRequired` and your own errors.
 
 ```go
 err := db.Signups.Insert(ctx, &Signup{Email: "not-an-email", Age: 999})
-// ant: Signup.Name: is required
-// ant: Signup.Email: must be an email address
-// ant: Signup.Age: must be from 0 to 150
+// ant: Signup.name: is required
+// ant: Signup.email: must be an email address
+// ant: Signup.age: must be from 0 to 150
 
 // spot-start
 var invalid *ant.ValidationError
 
 if errors.As(err, &invalid) {
-	fmt.Println(invalid.Model, invalid.Field, invalid.Err) // Signup Name is required
+	fmt.Println(invalid.Model, invalid.Field, invalid.Err) // Signup name is required
 }
 // spot-end
 
@@ -141,7 +141,7 @@ func FieldErrors(err error) map[string]string {
 }
 ```
 
-`Field` is the Go field's name, as in `Name`. `Model` is the model's type name, which tells apart two entities saved together.
+`Field` is the name the client sends: the `json` tag, so `name` here, with the path through embedded structs, such as `profile.city` for a `City` field in an embedded struct tagged `json:"profile"`. A field with no tag, or tagged `json:"-"`, is named by its Go name. `Model` is the model's type name, which tells apart two entities saved together.
 
 {/*
 ```go
@@ -196,12 +196,25 @@ func createSignup(w http.ResponseWriter, r *http.Request) {
 HTTP/1.1 422 Unprocessable Entity
 Content-Type: application/json
 
-{"errors":{"Age":"must be from 0 to 150","Email":"must be an email address","Name":"is required"}}
+{"errors":{"age":"must be from 0 to 150","email":"must be an email address","name":"is required"}}
 ```
 
-A client that knows the fields by their JSON names needs a map from the Go name, which a framework's validator often has already. The same walk feeds any error format your service uses, such as a list of violations for gRPC's `BadRequest` or an RFC 9457 problem document.
+The keys are the JSON names, so a form can put each message next to its input with no map from Go names. The same walk feeds any error format your service uses, such as a list of violations for gRPC's `BadRequest` or an RFC 9457 problem document.
 
 An error from a `Validate` method is not an `*ant.ValidationError`, so `FieldErrors` returns nothing for it, and it lands in the `err != nil` case. Return your own error type from `Validate` and match it with `errors.As` to answer it with a 422 too.
+
+## Check rows already stored {#check-rows-already-stored}
+
+Rules added later, or rows written with `ant.WithoutHooks` or by another program, leave rows that no longer pass. `Check` runs the field rules over the rows a query selects and returns a `*ant.ValidationError` for each failing field of each row, joined. It writes nothing.
+
+```go
+// spot-next-line
+err := db.Signups.Where(ant.Gt(&Signups.Age, 0)).Check(ctx)
+// ant: Signup.name: is required
+// ant: Signup.email: must be an email address
+```
+
+Without `Where` it reads the whole table, so run it from a job or a test over a fixture, not in a request. `Include` is ignored, since rules name only the model's own fields. A read failure, such as a dropped connection, is returned alone and never as a `ValidationError`, so a handler doesn't answer it with a 422. `Validate` methods are not run.
 
 Rules cannot replace a database constraint: a rule can pass while another request inserts the same value, and only the unique constraint catches it.
 

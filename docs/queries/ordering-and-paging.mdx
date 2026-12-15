@@ -92,7 +92,7 @@ Without an ordering, the database picks which rows `Offset` skips. A negative `L
 
 ## Numbered pages
 
-`Page` returns the rows plus totals. Pages count from 1. A page past the end has empty `Items` and the right `Total`. A page or size below 1 is an error.
+`Page` returns the rows plus totals. Pages count from 1. A page past the end has empty `Items` and the right `Total`. A page or size below 1, and a page number whose offset would overflow an `int`, return `ant.ErrPaging`, which `ant.KindOf` reports as `KindInvalid`, so a handler can answer `?page=0` with a 400.
 
 ```go
 page, err := db.Users.OrderBy(&Users.Name).Page(ctx, 2, 10)
@@ -171,7 +171,7 @@ next, err := query.After(ctx, page.Next, 20)
 // ORDER BY "users"."name", "users"."id" LIMIT $4
 ```
 
-`After` asks for one row more than the page size to detect another page. `Next` is empty on the last page. The key is added to the ordering as a tie-breaker, so no row is lost at a page boundary. With no ordering it pages by key.
+`After` asks for one row more than the page size to detect another page, and a size below 1 returns `ant.ErrPaging`. `Next` is empty on the last page. The key is added to the ordering as a tie-breaker, so no row is lost at a page boundary. With no ordering it pages by key.
 
 The ordering must use plain columns of this table. A query with its own `Limit` or `Offset` is `ant.ErrCursor`, since a cursor has no count of the rows before it, and so is a tampered cursor. `After` reads the key and the ordering columns even when `Column` or `Omit` left them out. `CursorPage` encodes as `{"items":[...],"next":"WyJBbm4iLDFd"}`.
 
@@ -277,7 +277,7 @@ err := db.Users.Where(ant.Gt(&Users.Age, 100)).ChunkByKey(ctx, 500, func(users [
 	return nil
 })
 // SELECT ... FROM "users" WHERE "users"."age" > $1 ORDER BY "users"."id" LIMIT $2
-// SELECT ... FROM "users" WHERE "users"."age" > $1 AND "users"."id" > $2 ORDER BY "users"."id" LIMIT $3
+// SELECT ... FROM "users" WHERE "users"."age" > $1 AND (("users"."id" > $2)) ORDER BY "users"."id" LIMIT $3
 ```
 
 `ChunkByKey` reads the key even when `Column` or `Omit` left it out. A composite key is paged by the whole key, as `After` pages, and a model without a primary key returns `ant.ErrNoKey`.

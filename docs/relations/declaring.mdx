@@ -141,7 +141,7 @@ func (Post) Configure(b *ant.ModelBuilder[Post]) {
 }
 ```
 
-## Point a model at itself
+## Point a model at itself {#point-a-model-at-itself}
 
 The parent is found through `ParentID`, the children through the back-reference.
 
@@ -158,5 +158,28 @@ type Folder struct {
 ```
 
 Use a pointer key, so a root can have no parent. For many-to-many, [declare it through a join table](/relations/many-to-many).
+
+`Parent` and `Children` need no configuration. A `HasOne` to the same model does: both sides are one model, so the key field is on both, and ant can't tell which side it belongs to. Name it with `ForeignKey`, or `ant.Open` returns `ant.ErrNoForeignKey`. When the key is on the owner, as `ParentID` is, declare a `BelongsTo` instead. An invoice and the credit note that corrects it use both:
+
+```go
+type Invoice struct {
+	ID         int64
+	Number     string
+	CorrectsID *int64
+	Correction *Invoice // the credit note that corrects this invoice
+	Original   *Invoice // the invoice this one corrects
+}
+
+func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) {
+	// spot-start
+	b.HasOne(&Invoices.Correction).ForeignKey(&Invoices.CorrectsID)
+	b.BelongsTo(&Invoices.Original).ForeignKey(&Invoices.CorrectsID)
+	// spot-end
+}
+
+var Invoices = ant.Fields[Invoice]()
+```
+
+`Correction` is the row whose `CorrectsID` is this invoice's `ID`, and `Original` is the row that `CorrectsID` points at. Inserting an invoice with a `Correction` stores the key on the correction, not on the original.
 
 <Tests path="relations" />

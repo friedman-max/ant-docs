@@ -31,7 +31,7 @@ An empty table name, a relation used as a key, or a field pointer from another m
 
 ## Columns
 
-`b.Column` describes the database column, and migrations and `EnsureCreated` use it to build the table. `Generated` also makes the field read-only at run time, and `Sensitive` keeps its values out of logs.
+`b.Column` describes the database column, and migrations and `EnsureCreated` use it to build the table. `Generated` also makes the field read-only at run time, and `Sensitive` keeps its values out of logs, even with `LogValues`.
 
 {/*
 ```go
@@ -77,7 +77,7 @@ func (Article) Configure(b *ant.ModelBuilder[Article]) {
 
 ### Native enums and table comments
 
-`Enum` maps a column to a PostgreSQL enum type that migrations create. `Comment` on the builder describes the table.
+`Enum` maps a column to an enum that migrations create: a type on PostgreSQL, `ENUM(...)` on MySQL and MariaDB, and text with a `CHECK` on SQLite and SQL Server. `Comment` on the builder describes the table. SQLite ignores comments, and SQL Server keeps them as `MS_Description`.
 
 ```go
 func (Article) Configure(b *ant.ModelBuilder[Article]) {
@@ -124,7 +124,7 @@ func (Article) Configure(b *ant.ModelBuilder[Article]) {
 
 ### Where NULLs sort
 
-PostgreSQL puts NULLs last in an ascending index and first in a descending one. `NullsFirst` and `NullsLast` change that for the column added last, so an `ORDER BY ... NULLS FIRST` query can use the index. ant writes the clause only when it differs from the default for that direction.
+PostgreSQL puts NULLs last in an ascending index and first in a descending one. `NullsFirst` and `NullsLast` change that for the column added last, so an `ORDER BY ... NULLS FIRST` query can use the index. ant writes the clause only when it differs from the default for that direction. Only PostgreSQL has it in an index: on the other databases `diff` refuses it, and also an index method such as `gin` that the database lacks.
 
 ```go
 func (Article) Configure(b *ant.ModelBuilder[Article]) {
@@ -138,7 +138,7 @@ func (Article) Configure(b *ant.ModelBuilder[Article]) {
 
 ### Expressions and covering columns
 
-`IndexExpr` indexes a SQL expression such as `lower(title)`. `Include` stores extra columns in the index.
+`IndexExpr` indexes a SQL expression such as `lower(title)`, and `AndExpr` adds one to an index that already has columns. `Include` stores extra columns in the index.
 
 ```go
 func (Article) Configure(b *ant.ModelBuilder[Article]) {
@@ -150,7 +150,9 @@ func (Article) Configure(b *ant.ModelBuilder[Article]) {
 }
 ```
 
-`.Concurrently()` runs the migration that adds the index outside a transaction, so the build doesn't block writes.
+`.Concurrently()` builds an index added to an existing table without blocking writes. On PostgreSQL that cannot happen in a transaction, so the migration that holds it runs without one. The other databases ignore it.
+
+Partial indexes are not available on MySQL and MariaDB, expression indexes not on MariaDB and SQL Server, and `Include` columns only on PostgreSQL and SQL Server. `diff` refuses what a database can't do with `schema.ErrUnsupported`, naming the reason, when it writes the file. [Databases](/reference/databases) has the matrix.
 
 ## Add a check constraint
 
@@ -171,6 +173,7 @@ func (Article) Configure(b *ant.ModelBuilder[Article]) {
 | Call | Page |
 | --- | --- |
 | `b.Key`, `b.CompositeKey`, `b.NoKey`, `b.KeyName` | [Keys](/models/keys) |
+| `b.ForeignKey` | [A key on several columns](/migrations/models-to-tables#a-key-on-several-columns) |
 | `b.Discriminator`, `b.View`, `b.Schema` | [Shared tables and views](/models/shared-tables-and-views) |
 | `b.Filter` | [Global filters](/lifecycle/global-filters) |
 | `b.Validate` | [Validation](/lifecycle/validation) |

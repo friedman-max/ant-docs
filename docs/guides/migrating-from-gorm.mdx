@@ -12,7 +12,7 @@ ant and GORM both sit on `database/sql`, so they can share one pool, and one str
 
 | GORM | ant | Note |
 | --- | --- | --- |
-| `db.AutoMigrate(&User{})` | `migrate diff`, then `migrate up` | A SQL file you review. [PostgreSQL only](#schema). |
+| `db.AutoMigrate(&User{})` | `migrate diff`, then `migrate up` | A SQL file you review, on all five databases. See [schema](#schema). |
 | `Where("age > ?", 18)` | `Where(ant.Gt(&Users.Age, 18))` | Checked by the compiler |
 | `Where("name = ? AND age > ?", n, 18)` | `Where(ant.Eq(&Users.Name, n), ant.Gt(&Users.Age, 18))` | Conditions in one `Where` are joined with `AND` |
 | `Preload("Posts")` | `Include(&Users.Posts)` | One query for all the parents |
@@ -123,7 +123,7 @@ ant reads a `gorm.DeletedAt` field as a plain column, so rows GORM soft-deleted 
 
 ### Schema
 
-ant has no auto-migrate. `migrate diff` writes the change as a SQL file, which you review before `migrate up` applies it. That runs on PostgreSQL only; on MySQL, MariaDB, SQLite and SQL Server, keep the tool you use now. `EnsureCreated` creates tables straight from the structs, for tests and prototypes. [Migrations](/migrations/overview#next-to-gorm-ent-and-sqlc) compares the two approaches.
+ant has no auto-migrate. `migrate diff` writes the change as a SQL file, which you review before `migrate up` applies it. It runs on all five databases. On MySQL and MariaDB a file that changes tables can't run in one transaction, so a failure partway leaves the file half applied for you to finish; see [troubleshooting](/migrations/troubleshooting). `EnsureCreated` creates tables straight from the structs, for tests and prototypes. [Migrations](/migrations/overview#next-to-gorm-ent-and-sqlc) compares the two approaches.
 
 ### Smaller differences
 

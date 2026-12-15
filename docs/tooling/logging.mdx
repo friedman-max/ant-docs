@@ -18,6 +18,16 @@ db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn, ant.WithLogger(logger))
 
 Each line carries the SQL, the duration and the number of arguments. Statements log at debug, slow ones at warning, and failures at error.
 
+## Errors without values {#errors-without-values}
+
+A database can quote a bound value in its own error: MySQL and MariaDB say `Duplicate entry 'ana@example.com' for key ...`, and SQL Server `The duplicate key value is (ana@example.com)`. So a failed statement logs a description with no value in it, the SQLSTATE and the [error's kind](/tooling/errors#answer-a-request-by-the-errors-kind):
+
+```text
+level=ERROR msg="ant: statement failed" sql="UPDATE ..." duration=1.2ms args=2 error="database error: SQLSTATE 23505 (conflict)"
+```
+
+The error your code gets back is unchanged, so `errors.Is`, `errors.As` and `ant.KindOf` work on it. `ant.SafeErrorText(err)` gives the same text for your own log lines.
+
 ## Slow queries
 
 Statements at or over `SlowThreshold` log at warning. Without it, none do.
@@ -31,7 +41,7 @@ db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn,
 
 ## Log values
 
-`ant.LogValues` adds the argument values to each line: what a pointer holds, or nil, and what a `driver.Valuer` gives. Use it in development only, since values can be passwords or personal data.
+`ant.LogValues` adds the argument values to each line: what a pointer holds, or nil, and what a `driver.Valuer` gives. A failed statement logs the driver's full error text. Use it in development only, since values can be passwords or personal data.
 
 ```go
 db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn,
@@ -66,7 +76,7 @@ var logger *slog.Logger
 
 :::warning[Limits]
 
-`ant.SQL` arguments are not covered by `.Sensitive()`, because ant cannot tell which column they belong to. A database error's message can also quote a value, so do not return `err.Error()` to users.
+`ant.SQL` arguments are not covered by `.Sensitive()`, because ant cannot tell which column they belong to. With `LogValues`, a failed statement logs the database's full error, which can quote a `.Sensitive()` column's value. A database error's message can quote a value, so do not return `err.Error()` to users.
 
 :::
 

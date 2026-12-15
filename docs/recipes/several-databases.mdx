@@ -106,7 +106,7 @@ func (r *Router) Close() error {
 }
 ```
 
-Apply migrations to each with `migrate.Up`, which is safe to call from several processes at once.
+Apply migrations to each with `migrate.Up`, which is safe to call from several processes at once. Migrations run on all five databases, so the billing context's MySQL schema can come from `migrate diff` like the main one's.
 
 :::warning[No cross-database transactions]
 
